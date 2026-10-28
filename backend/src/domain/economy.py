@@ -31,6 +31,11 @@ MIN_GAIN = 50
 MAX_GAIN = 2000
 
 
+# a slot of the day's agenda filled by its act; points only, on time or not —
+# being on time is shown, not paid (src.domain.agenda)
+AGENDA_POINTS = MIN_GAIN
+
+
 def todo_reward(actions: int) -> int:
     """Points for completing a to-do holding `actions` actions. Late or not, the
     same: the deadline only shows."""

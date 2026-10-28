@@ -14,7 +14,8 @@ from src.domain.agenda import is_action_in_agenda
 from src.domain.skills import aggregate_bonuses
 
 
-# every act costs the journey this much hp, on the agenda or not
+# every act costs the journey this much hp, unless it fills a slot of the
+# day's agenda (src.domain.agenda.pick_slot)
 ENERGY_PENALTY_OUT_OF_AGENDA = 1
 
 
@@ -31,6 +32,8 @@ class ActOutcome:
     in_agenda: bool
     token_gain: int = 0
     tokens_wasted: int = 0
+    # points paid for filling a slot of the agenda
+    agenda_points: int = 0
     window_marks: int = 0
     log_only: bool = False
     # energy ran out on this act and the journey went back to stage 1
@@ -55,6 +58,7 @@ def apply_act(
     energy_penalty: int = ENERGY_PENALTY_OUT_OF_AGENDA,
     log_only: bool = False,
     token_cost: int | None = None,
+    agenda_points: int = 0,
 ) -> ActOutcome:
     """Apply the act in place on `data`.
 
@@ -73,6 +77,9 @@ def apply_act(
     the chosen tier when the host passes one (src.domain.marks.token_cost), the
     action's flat cost otherwise. Earning is capped at `metadata['max_tokens']`;
     whatever would go past the cap is reported as `tokens_wasted` and dropped.
+
+    An act that fills a slot of the agenda comes with `energy_penalty=0` and
+    the `agenda_points` it pays, added to the points (`build_points`).
     """
     action = (data.get("actions") or {}).get(action_id)
     if not action or action.get("deleted"):
@@ -112,6 +119,9 @@ def apply_act(
     if token_cost > 0 or token_gain > 0:
         metadata["tokens"] = tokens
 
+    if agenda_points > 0:
+        metadata["build_points"] = int(metadata.get("build_points", 0) or 0) + agenda_points
+
     in_agenda = is_action_in_agenda(
         action_id,
         action.get("name", ""),
@@ -139,6 +149,7 @@ def apply_act(
         token_cost=token_cost,
         token_gain=token_gain,
         tokens_wasted=tokens_wasted,
+        agenda_points=max(0, agenda_points),
         energy_penalty=applied_energy_penalty,
         in_agenda=in_agenda,
         log_only=log_only,

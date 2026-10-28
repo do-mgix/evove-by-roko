@@ -342,9 +342,13 @@ class Log(Base):
     tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     day_num: Mapped[int] = mapped_column(Integer, default=0, nullable=False, index=True)
     order_in_day: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    # part of the day it happened in — mo, ev or ni (src.domain.daily.PERIODS);
-    # picked when acting, so something logged later can still say when it was
+    # legacy: the part of the day it was filed under — mo, ev or ni — no longer
+    # written; the time and the order in the day say it now
     period: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    # the agenda slot this act filled, and whether inside it or its 30 minutes
+    # of grace (src.domain.agenda)
+    agenda_item: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    on_time: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # what the act changed, as JSON, so deleting the log can take it back:
     # the action, its mark event, the profile's marks, tokens and hp, and the
     # marks each leaf and custom attribute received (main.delete_log)

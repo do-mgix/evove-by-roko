@@ -1,4 +1,4 @@
-"""Agenda matching rules.
+"""Agenda matching rules, and the day's schedule.
 
 Pure helpers — no I/O. Hosts (web/CLI) load agenda items from their
 preferred storage and pass normalized labels here.
@@ -93,3 +93,87 @@ def leaves_for_labels(
         for node_key in nodes_by_name.get(label, []):
             descend(node_key)
     return out
+
+
+# ---------- the day's schedule ----------
+#
+# An item with a time is a slot of the day, as in ~/journal/agenda
+# ("1100-1720 : TRABALHO"). The first act it names that day fills it: that act
+# costs the journey no energy and pays AGENDA_POINTS (src.domain.economy). An
+# act inside the slot — or up to GRACE_MINUTES after it ends — is on time, and
+# its log carries the mark of it.
+
+GRACE_MINUTES = 30
+
+
+def items_on(items, iso_date: str, day_name: str) -> list[dict]:
+    """The items of one day — dated that day, of its weekday, or of every day —
+    by start time, the ones without a time last."""
+    out = [it for it in items or []
+           if it.get("date") == iso_date or (not it.get("date") and it.get("day") in ("*", day_name))]
+    return sorted(out, key=lambda it: (minutes(it.get("start")) is None, minutes(it.get("start")) or 0, str(it.get("id"))))
+
+
+def minutes(hhmm) -> int | None:
+    """"0730", "07:30" or "730" as minutes after midnight; None when not a time."""
+    digits = "".join(ch for ch in str(hhmm or "") if ch.isdigit())
+    if not 3 <= len(digits) <= 4:
+        return None
+    h, m = int(digits[:-2]), int(digits[-2:])
+    if h > 24 or m > 59:
+        return None
+    return h * 60 + m
+
+
+def window(item: dict) -> tuple[int, int] | None:
+    """The minutes an act counts as on time in: from the start to the end plus
+    the grace. A slot past midnight ends the next day; one with no end is a
+    moment, and only the grace follows it. None for an item with no time."""
+    start = minutes(item.get("start"))
+    if start is None:
+        return None
+    end = minutes(item.get("end"))
+    if end is None:
+        end = start
+    elif end < start:
+        end += 24 * 60
+    return start, end + GRACE_MINUTES
+
+
+def is_on_time(item: dict, at_minutes: int) -> bool:
+    w = window(item)
+    if w is None:
+        return False
+    start, end = w
+    return start <= at_minutes <= end or start <= at_minutes + 24 * 60 <= end
+
+
+def pick_slot(items: list[dict], taken: set[str], at_minutes: int) -> tuple[dict | None, bool]:
+    """Which of the day's matching `items` an act fills, and whether on time:
+    a free one whose window holds the moment, else the free one whose start is
+    nearest. `taken` are the ids already filled that day."""
+    free = [it for it in items if str(it.get("id")) not in taken]
+    timely = [it for it in free if is_on_time(it, at_minutes)]
+    if timely:
+        return timely[0], True
+    if not free:
+        return None, False
+
+    def distance(it):
+        start = minutes(it.get("start"))
+        return abs(start - at_minutes) if start is not None else 24 * 60
+
+    return min(free, key=distance), False
+
+
+def slot_state(item: dict, log: dict | None, at_minutes: int) -> str:
+    """What a slot is at a moment of its day: `done`, `now` (its window is
+    open), `missed` (closed with nothing in it) or `later`."""
+    if log is not None:
+        return "done"
+    if is_on_time(item, at_minutes):
+        return "now"
+    w = window(item)
+    if w is not None and at_minutes > w[1] and w[1] < 24 * 60:
+        return "missed"
+    return "later"

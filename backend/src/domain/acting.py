@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from src.domain.act import ActError, ActOutcome, apply_act
+from src.domain.act import ENERGY_PENALTY_OUT_OF_AGENDA, ActError, ActOutcome, apply_act
 from src.domain.contributions import apply_action_contributions, apply_patch_attributes
 from src.domain.marks import DEFAULT_TIERS, MARK_WINDOW_HOURS, MARKS_PER_WINDOW, marks_for, options, tier_costs, token_cost
 from src.domain.user_attributes import engine_name
@@ -61,9 +61,12 @@ def window_state(username: str, data: dict, action_id: str, now: datetime | None
 
 
 def perform_act(username: str, data: dict, action_id: str, option, note: str = "", *,
-                today_labels: set[str], in_agenda_extra: bool = False, save) -> ActOutcome:
+                today_labels: set[str], in_agenda_extra: bool = False, save,
+                energy_penalty: int = ENERGY_PENALTY_OUT_OF_AGENDA, agenda_points: int = 0) -> ActOutcome:
     """Run one act. `save(data)` persists the aggregate — each host has its own.
-    Raises MarkError for an invalid tier before anything changes."""
+    An act filling a slot of the agenda passes no `energy_penalty` and the
+    `agenda_points` it pays. Raises MarkError for an invalid tier before
+    anything changes."""
     action = _action(data, action_id)
     now = datetime.now()
     meta = _meta(data, action)
@@ -82,6 +85,8 @@ def perform_act(username: str, data: dict, action_id: str, option, note: str = "
         token_cost_lookup=repos.lookup_token_cost,
         token_gain_lookup=repos.lookup_token_gain,
         skill_nodes_by_id=skill_nodes_by_id(),
+        energy_penalty=energy_penalty,
+        agenda_points=agenda_points,
         # a leisure action that prices its tiers charges the chosen one
         token_cost=token_cost(tiers, option, 0) if tier_costs(tiers) else None,
     )
@@ -98,6 +103,7 @@ def perform_act(username: str, data: dict, action_id: str, option, note: str = "
         "tokens": (outcome.token_gain - outcome.tokens_wasted) - outcome.token_cost,
         # an act that emptied the hp restarted the journey: that is not undone
         "energy": 0 if outcome.journey_reset else outcome.energy_penalty,
+        "points": outcome.agenda_points,
         "leaves": {},
         "custom": {},
     }

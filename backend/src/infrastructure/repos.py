@@ -366,6 +366,8 @@ def _log_to_dict(r: orm.Log) -> dict:
         "tokens": r.tokens,
         "coord": [r.day_num, r.order_in_day],
         "period": r.period,
+        "agenda_item": r.agenda_item,
+        "on_time": bool(r.on_time),
         "undo": json.loads(r.undo) if r.undo else None,
     }
 
@@ -401,6 +403,8 @@ def save_logs(username: str, logs: list[dict]) -> None:
                 day_num=day,
                 order_in_day=order,
                 period=log.get("period"),
+                agenda_item=log.get("agenda_item") or None,
+                on_time=bool(log.get("on_time")),
                 undo=json.dumps(log["undo"]) if log.get("undo") else None,
             ))
         s.commit()
@@ -439,6 +443,8 @@ def append_log(username: str, log: dict) -> None:
             day_num=day,
             order_in_day=order,
             period=log.get("period"),
+            agenda_item=log.get("agenda_item") or None,
+            on_time=bool(log.get("on_time")),
             undo=json.dumps(log["undo"]) if log.get("undo") else None,
         ))
         s.commit()
@@ -483,27 +489,6 @@ def update_log_content(username: str, log_id: int, content: str) -> dict | None:
         if not row:
             return None
         row.content = str(content)
-        s.commit()
-        return _log_to_dict(row)
-    except Exception:
-        s.rollback()
-        raise
-    finally:
-        s.close()
-
-
-def set_log_period(username: str, log_id: int, period: str) -> dict | None:
-    s = SessionLocal()
-    try:
-        u = _get_user(s, username)
-        if not u:
-            return None
-        row = s.execute(
-            select(orm.Log).where(orm.Log.user_id == u.id, orm.Log.log_id == int(log_id))
-        ).scalar_one_or_none()
-        if not row:
-            return None
-        row.period = period
         s.commit()
         return _log_to_dict(row)
     except Exception:
