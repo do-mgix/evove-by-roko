@@ -200,7 +200,7 @@ backend/
     marks.py                   tiers, the 6-hour window, how many marks an act yields
     act.py                     what an act changes in the user aggregate
     acting.py                  one act end to end — shared by the API and the CLI
-    agenda.py                  matching an action against the day's agenda
+    agenda.py                  the day's slots: which one an act fills, on time or not
     attributes.py              the attribute graph: marks, ranks, degree, registration rules
     user_attributes.py         patches and the attributes users create for them
     contributions.py           marks reaching the leaves
@@ -261,7 +261,8 @@ Enough vocabulary to read the code:
 | **log action** | an action logged for monitoring only: `log_only`, feeds no attribute — its marks stay on the action. Leisure spends tokens, work and chores release a few |
 | **title** | a series, film, game, book, album or channel the profile consumes (`media`); a tag on the thought of a leisure log |
 | **tokens** | earned by executing productivity actions, spent on leisure ones, capped in stock |
-| **energy** | drained by acting outside today's agenda, refilled at every journey point and checkpoint; at zero the journey restarts |
+| **slot** | an item of the agenda: an action from a time to a time, every day or on some weekdays, as `~/journal/agenda` writes it |
+| **energy** | drained by every act that fills no slot of today's agenda, refilled at every journey point and checkpoint; at zero the journey restarts |
 | **build points / skill points** | currencies for buying actions in the shop and nodes in the skill tree; build points are paid per day survived, skill points at checkpoints |
 | **stage / checkpoint** | a journey stage of 1, 3, 7, 14, 30, 60 days, then doubling; surviving it to the checkpoint opens the next |
 
@@ -931,8 +932,8 @@ days after that. Reaching a point refills the energy and pays `BUILD_POINTS_PER_
 each day of the stretch just survived; the checkpoint does the same, adds skill points
 (`1 + ceil((stage + 1) / 4)`) and opens the next stage.
 
-Energy only drains. Every act that is not on today's agenda costs
-`ENERGY_PENALTY_OUT_OF_AGENDA` (10) of a tank of 1000 plus skill-tree bonuses; if it hits
+Energy only drains. Every act that fills no slot of today's agenda (see *The day's
+agenda*) costs `ENERGY_PENALTY_OUT_OF_AGENDA` of the tank plus skill-tree bonuses; if it hits
 zero, the journey goes back to stage 1 right then, with a full tank, and
 `user_state.journey_resets` counts it. Points already earned stay earned. The act's answer
 says so in `journey_reset`, and the dashboard keeps a notice up until dismissed.
@@ -1142,6 +1143,34 @@ Every log carries the signed delta the act produced in `logs.tokens` — positiv
 was released after the cap took its cut, negative for what was spent — so the day's ledger
 reads back from the logs panel without recomputing anything.
 
+### The day's agenda
+
+The agenda is the journal's (`~/journal/agenda`): slots of the day — `1100-1720 : TRABALHO`
+— each an action from a time to a time, on every day (`day: "*"`) or on one weekday
+(`SEG`…`DOM`). The first act of a slot's action on its day **fills** it
+(`src/domain/agenda.py`): that act costs the journey no energy and pays `AGENDA_POINTS`
+(50) — points only, never tokens. A patch fills its base's slot, so SÉRIE · JOJO fills a
+SÉRIE slot; older items that name an attribute are filled by the actions under it. Each
+slot is filled once a day; a second act of the same action costs energy as usual.
+
+An act inside the slot, or up to `GRACE_MINUTES` (30) after its end, is **on time**, and its
+log keeps the mark (`logs.agenda_item`, `logs.on_time`) — a lit clock beside the record.
+Late, the slot still spares the energy and pays, and the clock is faint. The mark pays
+nothing more: it is there to be seen, so that what is done is logged right after it.
+`/agenda/today` lists the day's slots by start, each `done`, `now` (its window open),
+`missed` or `later`; deleting a log gives back its points along with the rest.
+
+Logs are no longer filed under a part of the day (`mo`, `ev`, `ni`): the time each was
+logged at stays on it, they can be put in any order within the day (`/logs/reorder`), and
+whatever else is worth saying goes in the thought. The journal (`/journal`) writes each
+record after its time, and also answers the records alone (`logs`) and only what was
+thought (`thoughts`).
+
+In the app, the agenda's second part — the key with a dot in a box — opens on the day's
+slots, above the to-dos and the projects: a new slot is an action, a start and an end
+picked on the clock, and the weekdays (none is every day); *semana* lists them all. The
+records show their time, and the book key reads the journal as thoughts or as logs.
+
 ### Titles
 
 What was watched, read or played used to live in the thought's free text and, by hand, in
@@ -1157,7 +1186,7 @@ with a game, LEITURA and READ with something to read; a patch counts as its base
 `/agenda/day` gives each log its `kind`, so the app offers that kind's titles on its thought
 — the active and the recent ones first, then a search that creates the title when nothing
 matches. A tag alone is a thought, and the journal writes it before the words:
-`ni jogos [1–2h] - Cuphead · a última ilha`.
+`2140 jogos [1–2h] - Cuphead · a última ilha`.
 
 **A title that keeps coming back becomes a patch.** Tagged on three different days
 (`media.PATCH_AFTER_DAYS`), it can turn into a patch of its action — JOGOS · CUPHEAD —
@@ -1192,7 +1221,7 @@ Every user route requires `Authorization: Bearer <token>` and answers 401 withou
 | GET | `/user` | full state: marks, rank and level, resources, bonuses |
 | GET | `/journey` | the current stage: seconds to the checkpoint and to the next smaller point, the points, energy and its maximum, the penalty per act out of agenda, resets |
 | GET | `/actions` | the profile's actions, each with its six tiers, `log_only`, `path` (the primary chain to the attribute it is registered under, empty for a log action) and `leaves` (what it feeds, with weights); a patch adds its `attributes` with their link weight |
-| POST | `/actions/{id}/act` | execute an action (`{option, note?, period?}`; option is the tier, 0–5; period is `mo`, `ev` or `ni`, the clock's by default). The answer's `log_only` says whether `user_marks` moved, `energy_penalty` and `journey_reset` what it cost the journey |
+| POST | `/actions/{id}/act` | execute an action (`{option, note?}`; option is the tier, 0–5). The answer's `log_only` says whether `user_marks` moved, `energy_penalty` and `journey_reset` what it cost the journey, `agenda` the slot it filled — its points and whether on time |
 | GET | `/actions/{id}/window` | marks already earned in the action's 6-hour window, and its tiers |
 | GET | `/attributes` | every leaf with its rank and marks |
 | GET | `/attributes/roots` | every root with its rank and marks |
@@ -1214,16 +1243,16 @@ Every user route requires `Authorization: Bearer <token>` and answers 401 withou
 | POST | `/skills/{id}/acquire` | acquire a node |
 | GET | `/logs` | logs for one day — `?offset=0` today, `-1` yesterday, `+1` tomorrow |
 | GET | `/logs/by-date` | logs for a date (`?date=YYYY-MM-DD`) |
-| PATCH | `/logs/{id}` | edit the note (`{note}`), move it across days (`{day_delta}`) or refile it under another period (`{period}`) |
+| PATCH | `/logs/{id}` | edit the note (`{note}`) or move it across days (`{day_delta}`); its place in the day is `/logs/reorder` |
 | DELETE | `/logs/{id}` | delete, taking back what its act gave (`reverted`) |
 | POST | `/logs/reorder` | reorder within a day (`{day, ids}`) |
-| GET | `/agenda` · `/agenda/today` | full agenda · today's agenda |
-| POST | `/agenda` | create an item |
+| GET | `/agenda` · `/agenda/today` | full agenda · today's slots by start, each with its action, the log that filled it, `on_time` and its `state` |
+| POST | `/agenda` | create an item (`{start, end, day, label, label_kind, label_id}`; times as HHMM) |
 | PATCH · DELETE | `/agenda/{id}` | edit · remove |
 | GET | `/calendar` | month view with log counts and events (`?year=&month=`) |
 | GET | `/agenda/day` | a day's logs (`?offset=`), each with its thought, the `kind` of title it takes and the `media_hint` of its patch; the day's thought and cycle |
 | PUT | `/thoughts` | the thought of a log or of the day (`{date, log_id?, content, media_id?}`); no words and no title take it away; `media` is the tagged title as it stands |
-| GET | `/journal` | a day as the plain-text journal writes it (`?date=`) |
+| GET | `/journal` | a day as the plain-text journal writes it (`?date=`): `text`, and apart `logs` (the records alone) and `thoughts` |
 | GET | `/media` | the profile's titles (`?kind=`), the active first, each with its `uses`, `days`, `last` and `can_patch`; the kinds and statuses |
 | POST | `/media` | a title (`{kind, title, status?, note?}`), `ativo` by default; the same one again is answered as is |
 | PATCH · DELETE | `/media/{id}` | edit `{title?, status?, note?}` · remove, leaving its thoughts untagged |
@@ -1309,7 +1338,7 @@ one going home. The keyboard opens on arrival
 Android's), and while it is up the display is all there is above it. Typing filters by
 name, accents ignored, or by id when it is digits; when one action is left it is chosen
 without confirming, as is the first match on Enter or a tapped cell. Choosing closes the
-keyboard and the bar rises into the action's six tiers; a tier acts, in the clock's period.
+keyboard and the bar rises into the action's six tiers; a tier acts.
 
 What the act paid takes the whole screen (`lib/GainsScreen.svelte`), everything else gone,
 all in Zalando Sans Expanded: the action and tier at the top, then the tokens it moved, then
