@@ -99,6 +99,8 @@ data class ActResult(
     val tokensWasted: Int = 0,
     val tokens: Int = 0,
     val inAgenda: Boolean = false,
+    /** the slot of the agenda the act filled: no energy lost, points paid */
+    val agenda: ActSlot? = null,
     val energyPenalty: Int = 0,
     val energy: Int = 0,
     val journeyReset: Boolean = false,
@@ -110,6 +112,9 @@ data class ActResult(
     /** what the act moved in the story, said by whoever said it */
     val lines: List<Line> = emptyList(),
 )
+
+@Serializable
+data class ActSlot(val id: String = "", val label: String = "", val start: String? = null, val end: String? = null, val onTime: Boolean = false, val points: Int = 0)
 
 @Serializable
 data class ActionWindow(val windowMarks: Int = 0, val limit: Int = 0, val hours: Int = 0, val options: List<TierOption> = emptyList())
@@ -239,7 +244,9 @@ data class LogEntry(
     val marks: Int = 0,
     val tokens: Int = 0,
     val order: Int = 0,
-    val period: String? = null,
+    /** the agenda slot the act filled, and whether on time */
+    val agendaItem: String? = null,
+    val onTime: Boolean = false,
 )
 
 @Serializable
@@ -251,12 +258,28 @@ data class LogsByDate(val date: String = "", val day: Int? = null, val logs: Lis
 @Serializable
 data class AgendaItem(
     val id: String? = null,
-    val start: String = "",
+    val start: String? = null,
     val end: String? = null,
     val day: String? = null,
+    val date: String? = null,
     val label: String = "",
     val labelKind: String? = null,
     val labelId: String? = null,
+    // in today's schedule (/agenda/today): the action it names, the log that
+    // filled it, whether on time, and done, now, missed or later
+    val actionName: String? = null,
+    val logId: Int? = null,
+    val onTime: Boolean = false,
+    val state: String? = null,
+)
+
+@Serializable
+data class AgendaToday(
+    val date: String = "",
+    val day: String = "",
+    val items: List<AgendaItem> = emptyList(),
+    val points: Int = 0,
+    val graceMinutes: Int = 30,
 )
 
 @Serializable
@@ -449,7 +472,8 @@ data class DayLog(
     val marks: Int = 0,
     val tokens: Int = 0,
     val order: Int = 0,
-    val period: String? = null,
+    val agendaItem: String? = null,
+    val onTime: Boolean = false,
     val thought: Thought? = null,
     /** the kind of title its thought is tagged with, for a leisure action */
     val kind: String? = null,
@@ -479,7 +503,16 @@ data class AgendaDay(
 )
 
 @Serializable
-data class Journal(val date: String = "", val summary: String = "", val entry: String = "", val text: String = "")
+data class Journal(
+    val date: String = "",
+    val summary: String = "",
+    val entry: String = "",
+    val text: String = "",
+    /** the records alone, without their thoughts */
+    val logs: String = "",
+    /** only what was thought: each log's, then the day's */
+    val thoughts: String = "",
+)
 
 @Serializable
 data class TodoAction(val id: String, val name: String, val acted: Boolean = false)

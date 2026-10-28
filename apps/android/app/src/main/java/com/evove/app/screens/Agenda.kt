@@ -1,6 +1,7 @@
 package com.evove.app.screens
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +42,8 @@ import com.evove.app.Bus
 import com.evove.app.Evove
 import com.evove.app.api.Action
 import com.evove.app.api.AgendaDay
+import com.evove.app.api.AgendaItem
+import com.evove.app.api.AgendaToday
 import com.evove.app.api.Api
 import com.evove.app.api.DayLog
 import com.evove.app.api.MediaItem
@@ -77,6 +80,7 @@ import com.evove.app.ui.remDp
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -84,9 +88,15 @@ import kotlin.math.floor
 // what was done, each waiting for a thought, and at its end the thought of the
 // day: the cycle — act, to-do, a thought on every act, the thought of the day —
 // is complete only when every record carries its thought. The second part holds
-// the to-dos, and below them the projects. Nothing scrolls: lists turn pages.
-// The thought of a leisure record can carry a title — the series, the game —
-// picked from the profile's titles, which the second part also lists.
+// the day's schedule, then the to-dos, then the projects. Nothing scrolls:
+// lists turn pages. The thought of a leisure record can carry a title — the
+// series, the game — picked from the profile's titles, which the second part
+// also lists.
+//
+// The schedule is the journal's agenda: slots of the day, each an action from
+// a time to a time, on every day or on some weekdays. The act that fills a slot
+// costs no energy and pays points; made inside it, or within half an hour of
+// its end, its record wears the mark of being on time.
 
 private const val ROW_DP = 50
 private const val PICK = 6
@@ -103,7 +113,10 @@ private sealed interface Pane {
     data class PickTitle(val log: DayLog, val kind: String) : Pane
     data object Titles : Pane
     data class TitleOpen(val item: MediaItem) : Pane
-    data class Journal(val text: String) : Pane
+    data class Journal(val journal: com.evove.app.api.Journal) : Pane
+    data object NewSlot : Pane
+    data class SlotOpen(val item: AgendaItem, val fromWeek: Boolean = false) : Pane
+    data object Week : Pane
     data class TodoOpen(val todo: Todo) : Pane
     data object NewTodo : Pane
     data class ProjectOpen(val project: Project) : Pane
@@ -116,10 +129,34 @@ private sealed interface Entry {
     data class Heading(val text: String) : Entry
     data class TodoItem(val todo: Todo) : Entry
     data class ProjectItem(val project: Project) : Entry
-    data class Add(val todo: Boolean) : Entry
+    data class SlotItem(val item: AgendaItem) : Entry
+    data class WeekRow(val count: Int) : Entry
+    data class Add(val what: String) : Entry
 }
 
 private val WEEK = listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
+// the weekdays as the server names them
+private val DAYS = listOf("SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM")
+
+/** "0730" → "07:30". */
+private fun clock(hhmm: String?): String {
+    val d = hhmm?.filter { it.isDigit() } ?: return ""
+    if (d.length !in 3..4) return ""
+    val p = d.padStart(4, '0')
+    return p.take(2) + ":" + p.drop(2)
+}
+
+/** "07:30–09:00", or the start alone. */
+private fun span(it: AgendaItem): String = listOf(clock(it.start), clock(it.end)).filter { t -> t.isNotEmpty() }.joinToString("–")
+
+/** "todo dia", "qua", or the date of a dated item. */
+private fun daysOf(it: AgendaItem): String = when {
+    it.date != null -> short(it.date)
+    it.day == "*" || it.day == null -> "todo dia"
+    else -> WEEK.getOrNull(DAYS.indexOf(it.day)) ?: it.day.lowercase()
+}
+
+private fun slotName(it: AgendaItem): String = it.actionName ?: it.label
 
 /** "seg 20/10". */
 fun dateLabel(iso: String?): String {
@@ -145,6 +182,17 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
     var todos by remember { mutableStateOf<List<Todo>>(emptyList()) }
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var actions by remember { mutableStateOf<List<Action>>(emptyList()) }
+    // the schedule: today's slots, with their state, and every one of the week
+    var today by remember { mutableStateOf<AgendaToday?>(null) }
+    var schedule by remember { mutableStateOf<List<AgendaItem>>(emptyList()) }
+    var weekPage by remember { mutableIntStateOf(0) }
+    // a slot being made: its action, its times (HHMM), its weekdays (none = every day)
+    var slotAction by remember { mutableStateOf<Action?>(null) }
+    var slotStart by remember { mutableStateOf("") }
+    var slotEnd by remember { mutableStateOf("") }
+    var slotDays by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // the journal read as records alone, or as what was thought
+    var journalLogs by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<List<String>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf(0) }
@@ -176,9 +224,11 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
     }
     suspend fun loadPlan() {
         try {
+            val a = scope.async { Api.agendaToday() }
+            val w = scope.async { Api.agendaItems() }
             val t = scope.async { Api.todos() }
             val p = scope.async { Api.projects() }
-            todos = t.await(); projects = p.await()
+            today = a.await(); schedule = w.await(); todos = t.await(); projects = p.await()
         } catch (e: Exception) { message = listOf(e.message ?: "erro") }
     }
 
@@ -196,7 +246,12 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
         Sfx.powerOn()
     }
     var lastLogs by remember { mutableIntStateOf(Bus.logs) }
-    LaunchedEffect(Bus.logs) { if (Bus.logs != lastLogs) { lastLogs = Bus.logs; loadDay() } }
+    LaunchedEffect(Bus.logs) {
+        if (Bus.logs != lastLogs) {
+            lastLogs = Bus.logs; loadDay()
+            today = runCatching { Api.agendaToday() }.getOrDefault(today)
+        }
+    }
 
     fun press(n: Int = 0) = Sfx.tap(n)
     fun back() {
@@ -204,6 +259,7 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
         val now = mode
         if (now is Pane.PickTitle) { mode = Pane.Thought(now.log); return }
         if (now is Pane.TitleOpen) { mode = Pane.Titles; scope.launch { loadAllTitles() }; return }
+        if (now is Pane.SlotOpen && now.fromWeek) { mode = Pane.Week; return }
         val p = from
         mode = if (p != null && mode !is Pane.ProjectOpen) Pane.ProjectOpen(projects.find { it.id == p.id } ?: p) else Pane.List
         if (mode == Pane.List) from = null
@@ -223,6 +279,23 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
         if (actions.isEmpty()) scope.launch { actions = runCatching { Api.actions() }.getOrDefault(emptyList()) }
     }
     fun fail(e: Exception) { message = listOf(e.message ?: "erro") }
+
+    fun newSlot() {
+        press(6)
+        slotAction = null; slotStart = ""; slotEnd = ""; slotDays = emptySet(); pickPage = 0
+        from = null
+        mode = Pane.NewSlot
+        if (actions.isEmpty()) scope.launch { actions = runCatching { Api.actions() }.getOrDefault(emptyList()) }
+    }
+
+    /** Asks a time; answers it as HHMM. */
+    fun pickTime(current: String, onPicked: (String) -> Unit) {
+        val d = current.padStart(4, '0')
+        val now = LocalTime.now()
+        val h = if (current.isEmpty()) now.hour else d.take(2).toInt()
+        val m = if (current.isEmpty()) 0 else d.drop(2).toInt()
+        TimePickerDialog(context, { _, hh, mm -> onPicked(hh.toString().padStart(2, '0') + mm.toString().padStart(2, '0')) }, h, m, true).show()
+    }
 
     fun pickDate(onPicked: (String) -> Unit) {
         val now = LocalDate.now()
@@ -244,9 +317,12 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
             Entry.Day -> openThought(null)
             is Entry.TodoItem -> { press(6); from = null; mode = Pane.TodoOpen(it.todo) }
             is Entry.ProjectItem -> { press(6); mode = Pane.ProjectOpen(it.project) }
-            is Entry.Add -> {
-                if (it.todo) newTodo(null)
-                else {
+            is Entry.SlotItem -> { press(6); from = null; mode = Pane.SlotOpen(it.item) }
+            is Entry.WeekRow -> { press(5); weekPage = 0; mode = Pane.Week }
+            is Entry.Add -> when (it.what) {
+                "slot" -> newSlot()
+                "todo" -> newTodo(null)
+                else -> {
                     press(6)
                     deadline = ""
                     title = ""
@@ -288,7 +364,19 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
                     Big(t.title)
                     Small("${KIND_LABEL[t.kind] ?: t.kind} · ${t.status}" + (t.note?.let { " · $it" } ?: ""))
                 }
-                m is Pane.Journal -> { Big("journal"); Small(dateLabel(day?.date)) }
+                m is Pane.Journal -> { Big("journal"); Small("${dateLabel(day?.date)} · ${if (journalLogs) "logs" else "thoughts"}") }
+                m is Pane.NewSlot -> {
+                    Big(slotAction?.name ?: "novo horário")
+                    Small(listOf(
+                        if (slotStart.isEmpty()) "início?" else clock(slotStart) + (if (slotEnd.isEmpty()) "" else "–" + clock(slotEnd)),
+                        if (slotDays.isEmpty() || slotDays.size == 7) "todo dia" else DAYS.filter { it in slotDays }.joinToString(" ") { WEEK[DAYS.indexOf(it)] },
+                    ).joinToString(" · "))
+                }
+                m is Pane.SlotOpen -> {
+                    Big(slotName(m.item))
+                    Small("${span(m.item).ifEmpty { "sem horário" }} · ${daysOf(m.item)}")
+                }
+                m is Pane.Week -> { Big("semana"); Small("${schedule.size} ${if (schedule.size == 1) "horário" else "horários"} · o ato no horário poupa o hp") }
                 m is Pane.TodoOpen -> {
                     val t = m.todo
                     Big(t.title)
@@ -315,7 +403,11 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
                     Big(if (offset == 0) "hoje" else dateLabel(day?.date))
                     if (cycle != null) Small(if (cycle.complete) "ciclo completo" else "${cycle.thoughts}/${cycle.logs} thoughts · ${if (cycle.dayThought) "dia escrito" else "dia aberto"}")
                 }
-                else -> { Big("plano"); Small("${todos.count { !it.done }} abertos · ${projects.count { !it.emblem }} projetos") }
+                else -> {
+                    Big("plano")
+                    val slots = today?.items ?: emptyList()
+                    Small("${slots.count { it.state == "done" }}/${slots.size} horários · ${todos.count { !it.done }} abertos · ${projects.count { !it.emblem }} projetos")
+                }
             }
         },
         bar = {
@@ -340,10 +432,10 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
                     val d = day ?: return@Key
                     press(5)
                     scope.launch {
-                        try { mode = Pane.Journal(Api.journal(d.date).text.ifEmpty { "nada escrito neste dia" }) } catch (e: Exception) { fail(e) }
+                        try { mode = Pane.Journal(Api.journal(d.date)) } catch (e: Exception) { fail(e) }
                     }
-                }, Modifier.at(4)) { KeyIcon(Icon.BOOK) }
-                Key({ setPart(true) }, Modifier.at(5).testTag("plan")) { KeyIcon(Icon.CHECK) }
+                }, Modifier.at(4).testTag("journal")) { KeyIcon(Icon.BOOK) }
+                Key({ setPart(true) }, Modifier.at(5).testTag("plan")) { KeyIcon(Icon.TASK) }
             } else {
                 Key({ press(1); onCalendar() }, Modifier.at(1)) { KeyIcon(Icon.CALENDAR) }
                 if (pages > 1) Ticks(pages, page, Modifier.at(2)) else Box(Modifier.at(2))
@@ -518,12 +610,112 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
                     }, Modifier.weight(3f).then(h), enabled = !busy && t.canPatch) { KeyIcon(Icon.TREE); KeyText("virar patch") }
                 }
             }
-            is Pane.Journal -> BasicText(
-                m.text,
-                Modifier.weight(1f).fillMaxWidth().border(1.5.dp, ink).padding(0.7.remDp),
-                style = TextStyle(fontFamily = Mono, fontSize = 0.75.rem, lineHeight = 1.5.rem * 0.75f, color = Color.White),
-                overflow = TextOverflow.Clip,
-            )
+            is Pane.Journal -> {
+                // read apart: the records alone, or only what was thought
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (logs in listOf(false, true)) Key({ press(4); journalLogs = logs }, Modifier.weight(1f).heightIn(min = 2.6.remDp).testTag(if (logs) "journal-logs" else "journal-thoughts"), on = journalLogs == logs) {
+                        KeyText(if (logs) "logs" else "thoughts", Type.key.copy(fontSize = 0.7.rem))
+                    }
+                }
+                val j = m.journal
+                BasicText(
+                    if (journalLogs) j.logs.ifEmpty { "nada registrado neste dia" } else j.thoughts.ifEmpty { "nenhum thought neste dia" },
+                    Modifier.weight(1f).fillMaxWidth().border(1.5.dp, ink).padding(0.7.remDp),
+                    style = TextStyle(fontFamily = Mono, fontSize = 0.75.rem, lineHeight = 1.5.rem * 0.75f, color = Color.White),
+                    overflow = TextOverflow.Clip,
+                )
+            }
+            Pane.NewSlot -> {
+                val pickPages = maxOf(1, ceil(actions.size / PICK.toFloat()).toInt())
+                Label("ação · ${pickPage + 1}/$pickPages")
+                for (pair in actions.drop(pickPage * PICK).take(PICK).chunked(2)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (a in pair) {
+                            Key({ press(7); slotAction = if (slotAction?.id == a.id) null else a }, Modifier.weight(1f).heightIn(min = 2.6.remDp), on = slotAction?.id == a.id) {
+                                KeyText(a.name, Type.key.copy(fontSize = 0.68.rem))
+                            }
+                        }
+                        if (pair.size == 1) Box(Modifier.weight(1f))
+                    }
+                }
+                Label("dias · nenhum é todo dia")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DAYS.forEachIndexed { i, d ->
+                        Key({ press(7); slotDays = if (d in slotDays) slotDays - d else slotDays + d }, Modifier.weight(1f).heightIn(min = 2.4.remDp), on = d in slotDays) {
+                            KeyText(WEEK[i], Type.key.copy(fontSize = 0.6.rem))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val h = Modifier.heightIn(min = 2.8.remDp)
+                    Key({ press(2); pickPage = (pickPage + 1) % pickPages }, Modifier.weight(1f).then(h)) { KeyIcon(Icon.RIGHT) }
+                    Key({ pickTime(slotStart) { slotStart = it } }, Modifier.weight(2f).then(h).testTag("slot-start"), on = slotStart.isNotEmpty()) {
+                        KeyIcon(Icon.CLOCK, 16.dp); KeyText(clock(slotStart).ifEmpty { "de" }, Type.key.copy(fontSize = 0.68.rem))
+                    }
+                    Key({ pickTime(slotEnd.ifEmpty { slotStart }) { slotEnd = it } }, Modifier.weight(2f).then(h), on = slotEnd.isNotEmpty()) {
+                        KeyText(clock(slotEnd).ifEmpty { "até" }, Type.key.copy(fontSize = 0.68.rem))
+                    }
+                    Key({
+                        val a = slotAction ?: return@Key
+                        busyRun {
+                            // a slot per weekday chosen; none, or all seven, is every day
+                            val days = if (slotDays.isEmpty() || slotDays.size == 7) listOf("*") else DAYS.filter { it in slotDays }
+                            for (d in days) Api.createSlot(slotStart, slotEnd, d, a.id, a.name)
+                            press(8); loadPlan()
+                            mode = Pane.List
+                            val on = days.first() == "*" || today?.day in days
+                            message = listOf(a.name, if (on) "na agenda de hoje · ${clock(slotStart)}" else "agendado · ${days.joinToString(" ") { WEEK[DAYS.indexOf(it)] }}")
+                        }
+                    }, Modifier.weight(2f).then(h), enabled = !busy && slotAction != null && slotStart.isNotEmpty()) { KeyIcon(Icon.CHECK) }
+                }
+            }
+            is Pane.SlotOpen -> {
+                val t = m.item
+                val points = today?.points ?: 50
+                Stats(buildList {
+                    add("horário" to span(t).ifEmpty { "sem horário" })
+                    add("dias" to daysOf(t))
+                    if (t.state != null) add("hoje" to when (t.state) {
+                        "done" -> if (t.onTime) "feito no horário" else "feito fora do horário"
+                        "now" -> "agora · até ${clock(t.end ?: t.start)} +${today?.graceMinutes ?: 30}min"
+                        "missed" -> "passou"
+                        else -> "mais tarde"
+                    })
+                    add("ao registrar" to "+$points pontos · hp poupado")
+                })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val h = Modifier.heightIn(min = 2.8.remDp)
+                    val id = t.id
+                    CompositionLocalProvider(LocalInk provides Ink.danger) {
+                        Key({
+                            if (id == null) return@Key
+                            busyRun { Api.deleteAgendaItem(id); press(0); loadPlan(); mode = if (m.fromWeek) Pane.Week else Pane.List }
+                        }, Modifier.weight(1f).then(h), enabled = !busy && id != null) { KeyIcon(Icon.TRASH) }
+                    }
+                    Box(Modifier.weight(4f))
+                }
+            }
+            Pane.Week -> {
+                // every slot: every day's first, then by weekday, each by its start
+                val all = schedule.sortedWith(compareBy({ it.date ?: "" }, { if (it.day == "*") -1 else DAYS.indexOf(it.day) }, { clock(it.start) }))
+                val perPage = maxOf(1, floor((info.height.value - 64) / (ROW_DP + 8)).toInt())
+                val count = maxOf(1, ceil(all.size / perPage.toFloat()).toInt())
+                if (weekPage >= count) weekPage = count - 1
+                if (all.isEmpty()) Empty("nenhum horário · crie um no plano")
+                for (t in all.drop(weekPage * perPage).take(perPage)) {
+                    ListRow({ press(6); mode = Pane.SlotOpen(today?.items?.find { it.id == t.id } ?: t, fromWeek = true) }) {
+                        Tag(daysOf(t))
+                        Grow(slotName(t))
+                        if (span(t).isNotEmpty()) Tag(span(t))
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val h = Modifier.heightIn(min = 2.8.remDp)
+                    Key({ newSlot() }, Modifier.weight(3f).then(h)) { KeyIcon(Icon.PLUS, 16.dp); KeyText("horário") }
+                    if (count > 1) Ticks(count, weekPage, Modifier.weight(1f)) else Box(Modifier.weight(1f))
+                    Key({ press(2); weekPage = (weekPage + 1) % count }, Modifier.weight(1f).then(h), enabled = count > 1) { KeyIcon(Icon.DOWN) }
+                }
+            }
             is Pane.TodoOpen -> {
                 val t = m.todo
                 Label("ações")
@@ -600,7 +792,7 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
                 if (its.isEmpty()) Empty("nenhum to-do neste projeto")
                 for (t in its.sortedBy { it.done }.take(room)) AgendaRow(Entry.TodoItem(t), day) { press(6); from = p; mode = Pane.TodoOpen(t) }
                 if (its.size > room) Small("+${its.size - room} to-dos")
-                if (!p.emblem) AgendaRow(Entry.Add(true), day) { newTodo(p) }
+                if (!p.emblem) AgendaRow(Entry.Add("todo"), day) { newTodo(p) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val h = Modifier.heightIn(min = 2.8.remDp)
                     Key({ busyRun { Api.deleteProject(p.id); mode = Pane.List; press(5); loadPlan() } }, Modifier.weight(1f).then(h), enabled = !busy) { KeyIcon(Icon.TRASH) }
@@ -635,8 +827,12 @@ fun AgendaScreen(onHome: () -> Unit, onCalendar: () -> Unit, onLogs: (LogsAt) ->
             Pane.List -> {
                 val items: List<Entry> = if (!plan) (day?.logs ?: emptyList()).map { Entry.Log(it) } + Entry.Day
                 else buildList {
-                    add(Entry.Heading("to-dos")); todos.forEach { add(Entry.TodoItem(it)) }; add(Entry.Add(true))
-                    add(Entry.Heading("projetos")); projects.forEach { add(Entry.ProjectItem(it)) }; add(Entry.Add(false))
+                    add(Entry.Heading("agenda · ${today?.day?.let { d -> WEEK.getOrNull(DAYS.indexOf(d)) } ?: "hoje"}"))
+                    today?.items?.forEach { add(Entry.SlotItem(it)) }
+                    add(Entry.Add("slot"))
+                    if (schedule.isNotEmpty()) add(Entry.WeekRow(schedule.size))
+                    add(Entry.Heading("to-dos")); todos.forEach { add(Entry.TodoItem(it)) }; add(Entry.Add("todo"))
+                    add(Entry.Heading("projetos")); projects.forEach { add(Entry.ProjectItem(it)) }; add(Entry.Add("project"))
                 }
                 val perPage = maxOf(1, floor((info.height.value - 64) / (ROW_DP + 8)).toInt())
                 val count = maxOf(1, ceil(items.size / perPage.toFloat()).toInt())
@@ -666,7 +862,8 @@ private fun AgendaRow(it: Entry, day: AgendaDay?, open: (Entry) -> Unit) {
         is Entry.Heading -> Label(it.text)
         is Entry.Log -> ListRow({ open(it) }, minHeight = 3.1.remDp) {
             Node(it.log.thought != null)
-            Tag(it.log.period ?: "··")
+            Tag(clockOf(it.log.timestamp))
+            if (it.log.agendaItem != null) OnTime(it.log.onTime)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.15.remDp)) {
                 BasicText(caps(it.log.content), style = Type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val thought = it.log.thought
@@ -693,9 +890,29 @@ private fun AgendaRow(it: Entry, day: AgendaDay?, open: (Entry) -> Unit) {
             Grow(it.project.name)
             Tag("${it.project.stats.todosDone}/${it.project.stats.todos}")
         }
+        is Entry.SlotItem -> {
+            val s = it.item
+            // what is past and empty fades; what is open now is lit
+            ListRow({ open(it) }, Modifier.alpha(if (s.state == "missed") 0.45f else 1f).testTag("slot")) {
+                when {
+                    s.state == "done" && s.onTime -> OnTime(true)
+                    s.state == "done" -> IconView(Icon.CHECK, ink, 14.dp)
+                    s.state == "now" -> IconView(Icon.PLAY, ink, 14.dp)
+                    else -> IconView(Icon.CIRCLE, Color.White.copy(alpha = 0.5f), 14.dp)
+                }
+                Grow(slotName(s))
+                if (s.state == "now") Tag("agora")
+                Tag(span(s).ifEmpty { "dia" })
+            }
+        }
+        is Entry.WeekRow -> ListRow({ open(it) }) {
+            IconView(Icon.CALENDAR, ink, 14.dp)
+            Grow(caps("semana"))
+            Tag("${it.count}")
+        }
         is Entry.Add -> ListRow({ open(it) }, dashed = true) {
             IconView(Icon.PLUS, ink, 14.dp)
-            Grow(caps(if (it.todo) "to-do" else "projeto"), Type.row.copy(color = ink))
+            Grow(caps(when (it.what) { "slot" -> "horário"; "todo" -> "to-do"; else -> "projeto" }), Type.row.copy(color = ink))
         }
     }
 }

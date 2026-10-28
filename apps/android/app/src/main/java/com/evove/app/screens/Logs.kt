@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import com.evove.app.Bus
 import com.evove.app.api.Api
 import com.evove.app.api.LogEntry
-import com.evove.app.api.PERIODS
 import com.evove.app.api.Reverted
 import com.evove.app.sound.Sfx
 import com.evove.app.ui.Big
@@ -39,6 +38,7 @@ import com.evove.app.ui.Field
 import com.evove.app.ui.Grow
 import com.evove.app.ui.HomeKey
 import com.evove.app.ui.Icon
+import com.evove.app.ui.IconView
 import com.evove.app.ui.Ink
 import com.evove.app.ui.Key
 import com.evove.app.ui.KeyIcon
@@ -72,6 +72,9 @@ private fun noteOf(content: String) = Regex("^(.+?)\\s*:\\s*(.+)$").find(content
 /** "corrida [30m–1h] : leve" → "corrida [30m–1h]". */
 private fun headOf(content: String) = content.split(" : ").first()
 
+/** "28 10 2026 : 14:05:31" → "14:05". */
+fun clockOf(timestamp: String): String = timestamp.takeLast(8).take(5)
+
 private fun relative(o: Int) = when (o) { 0 -> "hoje"; -1 -> "ontem"; else -> "${-o} dias atrás" }
 
 private const val ROW_DP = 50
@@ -87,8 +90,8 @@ private sealed interface LogPane {
     data class Undone(val log: LogEntry, val reverted: Reverted?) : LogPane
 }
 
-/** The records of a day, and everything that can be done to one: its period,
- *  its place in the day, the day it is filed under, its note — and deleting
+/** The records of a day, and everything that can be done to one: its place
+ *  in the day, the day it is filed under, its note — and deleting
  *  it, which takes back what its act gave, marks and ranks and tokens and hp,
  *  and says so. `at` is the day it opens on; with `focus`, it opens on that
  *  log — and, with `delete`, straight on the question of deleting it. */
@@ -175,7 +178,7 @@ fun LogsScreen(onBack: () -> Unit, onHome: () -> Unit, at: Int = 0, focus: Int? 
         displayContent = {
             when {
                 message.isNotEmpty() -> Message(message)
-                p is LogPane.Open -> { Big(headOf(p.log.content)); Small(listOfNotNull(p.log.period, "${p.log.order}º do dia", p.log.timestamp.takeLast(8)).joinToString(" · ")) }
+                p is LogPane.Open -> { Big(headOf(p.log.content)); Small(listOfNotNull("${p.log.order}º do dia", p.log.timestamp.takeLast(8), if (p.log.onTime) "no horário" else null).joinToString(" · ")) }
                 p is LogPane.Note -> { Big("nota"); Small(headOf(p.log.content)) }
                 p is LogPane.Confirm -> { Big("apagar?"); Small("o que o ato deu volta atrás") }
                 p is LogPane.Undone -> { Big("apagado"); Small(headOf(p.log.content)) }
@@ -204,7 +207,8 @@ fun LogsScreen(onBack: () -> Unit, onHome: () -> Unit, at: Int = 0, focus: Int? 
                 val at = page % pages
                 if (!loading && logs.isEmpty()) Empty("nenhum registro neste dia")
                 for (l in logs.drop(at * perPage).take(perPage)) ListRow({ Sfx.tap(6); pane = LogPane.Open(l) }, minHeight = 3.1.remDp) {
-                    Tag(l.period ?: "··")
+                    Tag(clockOf(l.timestamp))
+                    if (l.agendaItem != null) OnTime(l.onTime)
                     Column(Modifier.weight(1f)) {
                         BasicText(caps(headOf(l.content)), style = Type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val note = noteOf(l.content)
@@ -223,18 +227,6 @@ fun LogsScreen(onBack: () -> Unit, onHome: () -> Unit, at: Int = 0, focus: Int? 
                     add("quando" to l.timestamp)
                     add("id" to "${l.id}")
                 })
-                Label("período")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (period in PERIODS) Key({
-                        if (l.period == period) return@Key
-                        Sfx.tap(4)
-                        run {
-                            Api.setLogPeriod(l.id, period)
-                            logs = logs.map { if (it.id == l.id) it.copy(period = period) else it }
-                            pane = LogPane.Open(l.copy(period = period))
-                        }
-                    }, Modifier.weight(1f).then(h), on = l.period == period, enabled = !busy) { KeyText(period) }
-                }
                 Label("lugar e dia")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Key({ move(l, -1) }, Modifier.weight(1f).then(h), enabled = !busy && logs.firstOrNull()?.id != l.id) { KeyIcon(Icon.UP) }
@@ -305,6 +297,7 @@ fun LogsScreen(onBack: () -> Unit, onHome: () -> Unit, at: Int = 0, focus: Int? 
                         add("marcas" to "−${r.marks}")
                         if (r.tokens != 0) add("tokens" to (if (r.tokens > 0) "+${r.tokens}" else "−${-r.tokens}") + " · saldo ${r.balance}")
                         if (r.energy != 0) add("hp" to "+${r.energy} de volta")
+                        if (r.points != 0) add("pontos da agenda" to "−${r.points}")
                         add("marcas do perfil" to "${r.userMarks}")
                     })
                     val all = r.leaves + r.custom
@@ -321,4 +314,11 @@ fun LogsScreen(onBack: () -> Unit, onHome: () -> Unit, at: Int = 0, focus: Int? 
             }
         }
     }
+}
+
+/** The mark of a log that filled a slot of the agenda: lit when on time —
+ *  inside the slot or within half an hour of its end — faint when late. */
+@Composable
+fun OnTime(on: Boolean) {
+    IconView(Icon.CLOCK, if (on) LocalInk.current else Color.White.copy(alpha = 0.3f), 14.dp)
 }

@@ -198,8 +198,7 @@ object Api {
     // ------------------------------------------------------------ acting
 
     suspend fun actions(): List<Action> = get("/actions")
-    suspend fun act(id: String, option: Int, period: String): ActResult =
-        post("/actions/$id/act", obj("option" to option, "period" to period))
+    suspend fun act(id: String, option: Int): ActResult = post("/actions/$id/act", obj("option" to option))
     suspend fun actionWindow(id: String): ActionWindow = get("/actions/$id/window")
     suspend fun user(): UserState = get("/user")
 
@@ -256,7 +255,6 @@ object Api {
     suspend fun logs(offset: Int = 0): LogsResponse = get("/logs?offset=$offset")
     suspend fun deleteLog(id: Int): DeletedLog = delete("/logs/$id")
     suspend fun updateLogNote(id: Int, note: String): LogEntry = patch("/logs/$id", obj("note" to note))
-    suspend fun setLogPeriod(id: Int, period: String): LogEntry = patch("/logs/$id", obj("period" to period))
     suspend fun shiftLogDay(id: Int, delta: Int): LogEntry = patch("/logs/$id", obj("day_delta" to delta))
     suspend fun reorderLogs(day: Int, ids: List<Int>): JsonObject = post("/logs/reorder", obj("day" to day, "ids" to ids))
 
@@ -271,6 +269,12 @@ object Api {
     // ------------------------------------------------------------ agenda
 
     suspend fun agendaDay(offset: Int = 0): AgendaDay = get("/agenda/day?offset=$offset")
+    suspend fun agendaToday(): AgendaToday = get("/agenda/today")
+    suspend fun agendaItems(): List<AgendaItem> = get<Items<AgendaItem>>("/agenda").items
+    /** A slot of the schedule: `day` is SEG…DOM, or * for every day. */
+    suspend fun createSlot(start: String, end: String, day: String, actionId: String, label: String): AgendaItem =
+        post("/agenda", obj("start" to start, "end" to end, "day" to day, "label" to label, "label_kind" to "action", "label_id" to actionId))
+    suspend fun deleteAgendaItem(id: String): Ok = delete("/agenda/$id")
     suspend fun setThought(date: String, content: String, logId: Int?, mediaId: Int? = null): ThoughtSaid =
         put("/thoughts", obj("date" to date, "content" to content, "log_id" to logId, "media_id" to mediaId))
     suspend fun journal(date: String): Journal = get("/journal?date=$date")
@@ -383,13 +387,11 @@ object Api {
     }
 }
 
-/** The part of the day a log is filed under: mo 5–12h, ev 12–18h, ni the rest. */
+/** The part of the day the entities count the openings in: mo 5–12h, ev 12–18h, ni the rest. */
 fun currentPeriod(): String {
     val h = LocalTime.now().hour
     return if (h in 5..11) "mo" else if (h in 12..17) "ev" else "ni"
 }
-
-val PERIODS = listOf("mo", "ev", "ni")
 
 /** Case and accents dropped, as the database's collation drops them. */
 fun fold(s: String): String =

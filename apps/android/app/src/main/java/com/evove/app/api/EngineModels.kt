@@ -91,6 +91,8 @@ data class Reverted(
     val marks: Int = 0,
     val tokens: Int = 0,
     val energy: Int = 0,
+    /** what filling a slot of the agenda had paid */
+    val points: Int = 0,
     val userMarks: Int = 0,
     val balance: Int = 0,
     val leaves: List<RevertedLeaf> = emptyList(),

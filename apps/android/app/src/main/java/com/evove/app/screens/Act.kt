@@ -58,7 +58,6 @@ import com.evove.app.ui.Selector
 import com.evove.app.api.Action
 import com.evove.app.api.Api
 import com.evove.app.api.AttrNode
-import com.evove.app.api.currentPeriod
 import com.evove.app.api.fold
 import com.evove.app.sound.Sfx
 import com.evove.app.ui.Bar
@@ -227,7 +226,7 @@ fun ActScreen(onHome: () -> Unit, sandbox: Boolean = false) {
             try {
                 val tier = action.tiers.find { it.index == option }
                 val prev = before
-                val r = if (sandbox) Api.sandboxAct(action.id, option) else Api.act(action.id, option, currentPeriod())
+                val r = if (sandbox) Api.sandboxAct(action.id, option) else Api.act(action.id, option)
                 val now = if (r.logOnly) emptyList() else runCatching { if (sandbox) Api.sandboxAttributes() else Api.attributes() }.getOrDefault(emptyList())
                 gains = GainsShown(
                     if (tier != null) "${r.name} · ${tier.label}" else r.name,
@@ -238,6 +237,9 @@ fun ActScreen(onHome: () -> Unit, sandbox: Boolean = false) {
                     else r.lines.ifEmpty { listOfNotNull(r.roko?.let { Line(r.speaker, it) }) } +
                         listOfNotNull(r.claimed?.takeIf { it.ranks > 0 }?.let {
                             Line("system", "${it.ranks} ${if (it.ranks == 1) "rank reclamado" else "ranks reclamados"}: +${it.points} pontos · +${it.tokens} tokens")
+                        }, r.agenda?.let {
+                            // a slot of the agenda filled: the hp kept, points paid
+                            Line("system", "agenda: +${it.points} pontos, hp poupado" + if (it.onTime) " · no horário" else "")
                         }),
                 )
                 // an act can open a module, and changes the points and tokens on top

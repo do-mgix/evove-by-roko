@@ -52,6 +52,8 @@ object Glyphs {
 enum class Icon(val glyph: Glyph) {
     CIRCLE(g("M5 12 A7 7 0 1 0 19 12 A7 7 0 1 0 5 12 Z")),
     SQUARE(g("M6 6 H18 V18 H6 Z")),
+    // a to-do: a box with something in it, not a tick that would read as "send"
+    TASK(g("M6 6 H18 V18 H6 Z", 12 to 12)),
     TRIANGLE(g("M12 5 L19 18 H5 Z")),
     DIAMOND(g("M12 4 L20 12 L12 20 L4 12 Z")),
     PLUS(g("M12 5 V19 M5 12 H19")),
