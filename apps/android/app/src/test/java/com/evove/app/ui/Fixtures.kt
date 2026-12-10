@@ -142,7 +142,17 @@ object Fixtures {
         path.startsWith("/journey") -> """{"stage":2,"stage_days":7,"seconds_left":300000,"seconds_to_next_point":40000,"energy":18,"max_energy":25,
             "tokens":12,"resets":1,"points":[{"day":2,"reached":true},{"day":4,"reached":false},{"day":6,"reached":false}],
             "recover":[{"kind":"small","cost":3,"heal":5,"ready":true},{"kind":"large","cost":8,"heal":15,"ready":false,"blocked":"cooldown","seconds_left":5000}]}"""
+        path.startsWith("/agenda/today") -> """{"date":"2026-10-20","day":"TER","weekday":"TER","day_off":false,"points":50,"points_on_time":100,"tokens_day":1,"tokens_on_time":2,"grace_minutes":30,"cycles_due":1,"items":[
+            {"id":"ag_1","day":"*","start":"0830","end":"0930","label":"BANHO","action_name":"BANHO","log_id":1,"on_time":true,"mark":"vv","state":"done"},
+            {"id":"ag_2","day":"*","start":"1415","end":"2215","label":"TRABALHO","action_name":"TRABALHO","state":"now"}]}"""
         path.startsWith("/agenda/day") -> day
+        path == "/agenda" -> """{"items":[{"id":"ag_1","day":"*","start":"0830","end":"0930","label":"BANHO"}]}"""
+        path.startsWith("/cycles") -> """{"items":[
+            {"id":1,"title":"NOVA AGENDA","moons":2,"kind":"agenda","due_date":"2026-12-19","days_left":9,"overdue":false,"requires_agenda":true,"agenda_changed":false,"ready":false,"completions":0},
+            {"id":2,"title":"CICLO ENTRETENIMENTO","moons":1,"kind":"entertainment","due_date":"2026-12-06","days_left":-4,"overdue":true,"requires_agenda":false,"ready":true,"completions":1}],"reward":100}"""
+        path.startsWith("/tokens/history") -> """{"balance":12,"max_tokens":25,"days":[{"date":"2026-10-20","gained":4,"spent":1,"net":3,"entries":[{"id":1,"time":"08:35","action":"TRABALHO","tokens":2,"mark":"vv"}]}],"archive":[]}"""
+        path.startsWith("/journal/docs") -> """{"items":[{"doc_key":"activedata26","title":"Active Data 26","category":"registros","item_count":207},{"doc_key":"conselho","title":"Conselho","category":"notas","item_count":3}],"categories":["registros","rotina","notas","sistema"]}"""
+        path.startsWith("/media") -> """{"items":[{"id":1,"kind":"jogo","title":"Cuphead","status":"ativo","uses":2,"days":2}]}"""
         path.startsWith("/todos") -> """{"items":[{"id":1,"title":"terminar capítulo","actions":[{"id":"1","name":"ESCREVER","acted":true}]}]}"""
         path.startsWith("/projects") -> """{"items":[{"id":"p","name":"livro","active":true,"stats":{"todos":3,"todos_done":1}}]}"""
         path.startsWith("/entities") && path.endsWith("/talk") -> """{"entity":"roko","present":true,"line":"VOCÊ VOLTOU. AJA ANTES DE PENSAR DEMAIS."}"""

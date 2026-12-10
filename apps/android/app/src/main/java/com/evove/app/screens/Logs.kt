@@ -178,7 +178,11 @@ fun LogsScreen(onBack: () -> Unit, onHome: () -> Unit, at: Int = 0, focus: Int? 
         displayContent = {
             when {
                 message.isNotEmpty() -> Message(message)
-                p is LogPane.Open -> { Big(headOf(p.log.content)); Small(listOfNotNull("${p.log.order}º do dia", p.log.timestamp.takeLast(8), if (p.log.onTime) "no horário" else null).joinToString(" · ")) }
+                p is LogPane.Open -> {
+                    val mk = p.log.mark ?: if (p.log.agendaItem != null) (if (p.log.onTime) "vv" else "v") else null
+                    Big(headOf(p.log.content))
+                    Small(listOfNotNull("${p.log.order}º do dia", p.log.timestamp.takeLast(8), mk?.let { if (it == "vv") "vv · no horário" else "v · no dia" }).joinToString(" · "))
+                }
                 p is LogPane.Note -> { Big("nota"); Small(headOf(p.log.content)) }
                 p is LogPane.Confirm -> { Big("apagar?"); Small("o que o ato deu volta atrás") }
                 p is LogPane.Undone -> { Big("apagado"); Small(headOf(p.log.content)) }
@@ -316,9 +320,9 @@ fun LogsScreen(onBack: () -> Unit, onHome: () -> Unit, at: Int = 0, focus: Int? 
     }
 }
 
-/** The mark of a log that filled a slot of the agenda: lit when on time —
- *  inside the slot or within half an hour of its end — faint when late. */
+/** The mark of a log that filled a slot of the agenda: VV (gold) when on time,
+ *  V (ink) when done on the same day outside its window. */
 @Composable
 fun OnTime(on: Boolean) {
-    IconView(Icon.CLOCK, if (on) LocalInk.current else Color.White.copy(alpha = 0.3f), 14.dp)
+    Tag(if (on) "VV" else "V", if (on) Ink.gold else LocalInk.current)
 }

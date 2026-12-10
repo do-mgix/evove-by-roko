@@ -19,13 +19,19 @@ from src.domain.action import Action  # noqa: E402
 from src.domain.act import ENERGY_PENALTY_OUT_OF_AGENDA, ActError  # noqa: E402
 from src.domain.acting import perform_act, tiers_for, window_state  # noqa: E402
 from src.domain.marks import DEFAULT_TIERS, MARKS_PER_WINDOW, MarkError, options as tier_options  # noqa: E402
-from src.domain.agenda import GRACE_MINUTES, items_on, minutes as agenda_minutes, pick_slot, slot_state  # noqa: E402
+from src.domain.agenda import (  # noqa: E402
+    ENTERTAINMENT_ACTIONS, ENTERTAINMENT_LABELS, GRACE_MINUTES, OFF_DAY, VALID_DAYS,
+    items_on, minutes as agenda_minutes, pick_slot, slot_mark, slot_state,
+)
 from src.domain.agenda import DAY_NAMES as _DOMAIN_DAY_NAMES  # noqa: E402
 from src.domain.daily import apply_daily_tick, period_of  # noqa: E402
 from src.domain import journey as journey_mode  # noqa: E402
 from src.domain import battle, discovery, engine, entities, equipment, recover as recovery, sandbox, save, dungeon, fight, items  # noqa: E402
 from src.domain import media  # noqa: E402
-from src.domain.economy import AGENDA_POINTS, BASE_MAX_TOKENS, INITIAL_POINTS, todo_reward  # noqa: E402
+from src.domain.economy import (  # noqa: E402
+    AGENDA_POINTS, AGENDA_POINTS_ON_TIME, AGENDA_TOKENS_DAY, AGENDA_TOKENS_ON_TIME,
+    BASE_MAX_TOKENS, CYCLE_POINTS, INITIAL_POINTS, agenda_rewards, todo_reward,
+)
 from src.domain.user_attributes import PATCH_SEPARATOR, PatchError, engine_name  # noqa: E402
 from src.domain.attributes import (  # noqa: E402
     CLAIM_POINTS_PER_RANK, CLAIM_SKILL_POINTS_PER_RANK, CLAIM_TOKENS_PER_RANK, RANK_LETTERS, RANK_NAMES,
@@ -42,7 +48,7 @@ from src.infrastructure.static_data import (  # noqa: E402
     skill_nodes_by_id,
 )
 from src.infrastructure import repos  # noqa: E402
-from src.infrastructure import agenda_repo, engine_repo, journey_repo, media_repo, social_repo  # noqa: E402
+from src.infrastructure import agenda_repo, engine_repo, journal_repo, journey_repo, media_repo, social_repo  # noqa: E402
 from src.infrastructure import auth  # noqa: E402
 from src.infrastructure import mailer  # noqa: E402
 
@@ -853,7 +859,7 @@ class Agenda:
         return f"ag_{max_n + 1:04d}"
 
     def add(self, start: str, end: str | None, day: str, label: str, label_kind: str = "text", label_id: str | None = None, date: str | None = None) -> dict:
-        if not date and day != "*" and day not in _DAY_NAMES:
+        if not date and day not in VALID_DAYS:
             raise HTTPException(status_code=400, detail=f"invalid day '{day}'")
         if not label:
             raise HTTPException(status_code=400, detail="label is required")
@@ -1007,6 +1013,7 @@ def _logs_on(username: str, target_date) -> tuple[int, list[dict]]:
             "order": int(coord[1]),
             "agenda_item": log.get("agenda_item"),
             "on_time": bool(log.get("on_time")),
+            "mark": slot_mark(log.get("agenda_item"), bool(log.get("on_time"))),
         })
     result.sort(key=lambda l: l.get("order", 0))
     return target_day, result
@@ -1196,6 +1203,125 @@ def journal(date: str, username: str = Depends(current_username)):
             "thoughts": "\n\n".join(x for x in (thoughts_text, entry) if x)}
 
 
+# ---------- lunar cycles (~/journal/lua) ----------
+
+@app.get("/cycles")
+def cycles_list(username: str = Depends(current_username)):
+    """Lunar cycles (~/journal/lua): recurring agenda/entertainment/custom cycles."""
+    return {"items": _agenda_call(agenda_repo.list_cycles, username), "reward": CYCLE_POINTS}
+
+
+@app.post("/cycles")
+def cycles_create(payload: dict, username: str = Depends(current_username)):
+    """Body: {title, moons?, due_date?, kind?, note?}."""
+    p = payload or {}
+    return _agenda_call(
+        agenda_repo.create_cycle, username, p.get("title"),
+        p.get("moons", 1), p.get("due_date"), p.get("kind") or "custom", p.get("note"),
+    )
+
+
+@app.patch("/cycles/{cycle_id}")
+def cycles_update(cycle_id: int, payload: dict, username: str = Depends(current_username)):
+    """Body: {title?, moons?, due_date?, kind?, note?}."""
+    return _agenda_call(agenda_repo.update_cycle, username, cycle_id, payload or {})
+
+
+@app.post("/cycles/{cycle_id}/done")
+def cycles_done(cycle_id: int, username: str = Depends(current_username)):
+    """Complete a lunar cycle and advance its next due date by `moons` moons.
+    Cycles of kind='agenda' require an actual schedule edit in Evove first."""
+    data = _load_user(username)
+    cycle = _agenda_call(agenda_repo.complete_cycle, username, cycle_id)
+    metadata = data.setdefault("metadata", {})
+    metadata["build_points"] = int(metadata.get("build_points", 0) or 0) + CYCLE_POINTS
+    _save_user(username, data)
+    return {**cycle, "reward": CYCLE_POINTS, "points": metadata["build_points"]}
+
+
+@app.delete("/cycles/{cycle_id}")
+def cycles_delete(cycle_id: int, username: str = Depends(current_username)):
+    _agenda_call(agenda_repo.delete_cycle, username, cycle_id)
+    return {"ok": True}
+
+
+# ---------- token history & JSON journal archive ----------
+
+def _journal_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except journal_repo.JournalError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+@app.get("/tokens/history")
+def tokens_history(username: str = Depends(current_username)):
+    """Daily token ledger: live Evove logs grouped by day plus imported ~/journal/token-history."""
+    return _journal_call(journal_repo.live_token_history, username)
+
+
+@app.get("/journal/docs")
+def journal_docs_list(category: str | None = None, username: str = Depends(current_username)):
+    """Structured JSON documents imported from ~/journal (or edited in Evove), tied to this user."""
+    return {
+        "items": _journal_call(journal_repo.list_docs, username, category),
+        "categories": list(journal_repo.CATEGORIES),
+    }
+
+
+@app.get("/journal/docs/{doc_key}")
+def journal_docs_get(doc_key: str, username: str = Depends(current_username)):
+    return _journal_call(journal_repo.get_doc, username, doc_key)
+
+
+@app.put("/journal/docs/{doc_key}")
+def journal_docs_put(doc_key: str, payload: dict, username: str = Depends(current_username)):
+    """Body: {title?, category?, payload}."""
+    p = payload or {}
+    return _journal_call(
+        journal_repo.put_doc, username, doc_key,
+        p.get("title") or doc_key, p.get("category") or "notas", p.get("payload"),
+    )
+
+
+@app.post("/journal/docs/{doc_key}/items")
+def journal_docs_add_item(doc_key: str, payload: dict, username: str = Depends(current_username)):
+    """Body: {item, prepend?, title?, category?}."""
+    p = payload or {}
+    item = p.get("item") if isinstance(p.get("item"), dict) else {k: v for k, v in p.items() if k not in ("prepend", "title", "category")}
+    return _journal_call(
+        journal_repo.append_doc_item, username, doc_key, item,
+        prepend=bool(p.get("prepend", True)),
+        default_title=p.get("title"),
+        default_category=p.get("category") or "notas",
+    )
+
+
+@app.patch("/journal/docs/{doc_key}/items/{index}")
+def journal_docs_update_item(doc_key: str, index: int, payload: dict, username: str = Depends(current_username)):
+    return _journal_call(journal_repo.update_doc_item, username, doc_key, index, payload or {})
+
+
+@app.delete("/journal/docs/{doc_key}/items/{index}")
+def journal_docs_delete_item(doc_key: str, index: int, username: str = Depends(current_username)):
+    return _journal_call(journal_repo.delete_doc_item, username, doc_key, index)
+
+
+@app.delete("/journal/docs/{doc_key}")
+def journal_docs_delete(doc_key: str, username: str = Depends(current_username)):
+    _journal_call(journal_repo.delete_doc, username, doc_key)
+    return {"ok": True}
+
+
+@app.post("/agenda/day-off")
+def agenda_day_off(payload: dict | None = None, username: str = Depends(current_username)):
+    """Toggle (or set) today as a day off (FOLGA), switching today's schedule to FOLGA slots."""
+    p = payload or {}
+    on = p.get("on") if "on" in p else None
+    active = repos.set_day_off(username, datetime.now().date(), on)
+    return {"date": datetime.now().date().isoformat(), "day_off": active}
+
+
 @app.get("/agenda")
 def agenda_all(username: str = Depends(current_username)):
     return {"items": Agenda(username).items}
@@ -1301,6 +1427,7 @@ def logs_by_date(date: str, username: str = Depends(current_username)):
             "order": int(coord[1]),
             "agenda_item": log.get("agenda_item"),
             "on_time": bool(log.get("on_time")),
+            "mark": slot_mark(log.get("agenda_item"), bool(log.get("on_time"))),
         })
     result.sort(key=lambda l: l.get("order", 0))
     return {"date": date, "day": target_day, "logs": result}
@@ -1753,28 +1880,45 @@ def list_logs(offset: int = 0, username: str = Depends(current_username)):
 
 @app.get("/agenda/today")
 def agenda_today(username: str = Depends(current_username)):
-    """Today's schedule by start time: every item of the day, with the action it
-    names, the log that filled it, whether that was on time, and its `state` —
-    done, now (its window is open), missed or later (src.domain.agenda)."""
+    """Today's schedule by start time: every item of the day (or FOLGA when
+    day_off is active), with the action it names, the log that filled it,
+    whether that was on time (`vv` vs `v`), and its `state` — done, now (its
+    window is open), missed or later (src.domain.agenda)."""
     now = datetime.now()
     day_name = _DAY_NAMES[now.weekday()]
+    day_off = repos.is_day_off(username, now.date())
     actions = _load_user(username).get("actions") or {}
     _day, logs = _logs_on(username, now.date())
     by_item = {str(l["agenda_item"]): l for l in logs if l.get("agenda_item")}
     at = now.hour * 60 + now.minute
     out = []
-    for it in items_on(Agenda(username).items, now.date().isoformat(), day_name):
+    for it in items_on(Agenda(username).items, now.date().isoformat(), day_name, day_off=day_off):
         log = by_item.get(str(it.get("id")))
         action = actions.get(it.get("label_id") or "")
+        on_time = bool(log and log.get("on_time"))
         out.append({
             **it,
             "action_name": action.get("name") if action and not action.get("deleted") else None,
             "log_id": log["id"] if log else None,
-            "on_time": bool(log and log.get("on_time")),
+            "on_time": on_time,
+            "mark": slot_mark(str(it.get("id")), on_time) if log else None,
             "state": slot_state(it, log, at),
         })
-    return {"date": now.date().isoformat(), "day": day_name, "items": out,
-            "points": AGENDA_POINTS, "grace_minutes": GRACE_MINUTES}
+    cycles = agenda_repo.list_cycles(username)
+    cycles_due = sum(1 for c in cycles if c["overdue"])
+    return {
+        "date": now.date().isoformat(),
+        "day": OFF_DAY if day_off else day_name,
+        "weekday": day_name,
+        "day_off": day_off,
+        "items": out,
+        "points": AGENDA_POINTS,
+        "points_on_time": AGENDA_POINTS_ON_TIME,
+        "tokens_day": AGENDA_TOKENS_DAY,
+        "tokens_on_time": AGENDA_TOKENS_ON_TIME,
+        "grace_minutes": GRACE_MINUTES,
+        "cycles_due": cycles_due,
+    }
 
 
 def _user_leaf_totals(username: str, tree) -> dict[str, float]:
@@ -2187,10 +2331,11 @@ _LOG_ID_WIDTH = 4
 
 def _agenda_slot(username: str, data: dict, action_id: str, action: dict, now: datetime) -> tuple[dict | None, bool]:
     """The slot of today's agenda an act fills, and whether on time. A slot names
-    the action — its base, for a patch: a SÉRIE slot takes SÉRIE · JOJO — or,
-    as older items do, an attribute the action trains. Each slot is filled once
-    a day (src.domain.agenda.pick_slot)."""
-    items = items_on(Agenda(username).items, now.date().isoformat(), _DAY_NAMES[now.weekday()])
+    the action — its base, for a patch: a SÉRIE slot takes SÉRIE · JOJO — or an
+    attribute the action trains (e.g. TREINO), or a group (ENTRETENIMENTO).
+    Each slot is filled once a day (src.domain.agenda.pick_slot)."""
+    day_off = repos.is_day_off(username, now.date())
+    items = items_on(Agenda(username).items, now.date().isoformat(), _DAY_NAMES[now.weekday()], day_off=day_off)
     if not items:
         return None, False
     from src.domain.agenda import leaves_for_labels, normalize as _norm
@@ -2202,7 +2347,8 @@ def _agenda_slot(username: str, data: dict, action_id: str, action: dict, now: d
                 if (it.get("label_kind") == "action" and it.get("label_id") in ids) or _norm(it.get("label")) in names]
     loose = [it for it in items if it not in matching and it.get("label_kind") != "action"]
     if loose:
-        # a label naming an attribute counts the actions that feed a leaf under it
+        # group labels (ENTRETENIMENTO/LAZER) and attribute labels (TREINO, etc.)
+        is_entertainment = bool(names & ENTERTAINMENT_ACTIONS)
         tree = repos.load_attr_tree()
         by_name: dict[str, list[str]] = {}
         for n in tree.nodes_by_key.values():
@@ -2214,10 +2360,10 @@ def _agenda_slot(username: str, data: dict, action_id: str, action: dict, now: d
             patch_attrs = {_norm(a["name"]) for a in repos.load_user_attributes(username) if a["id"] in linked}
         for it in loose:
             label = _norm(it.get("label"))
-            if label in patch_attrs or own & leaves_for_labels({label}, by_name, tree.children):
+            if (is_entertainment and label in ENTERTAINMENT_LABELS) or label in patch_attrs or own & leaves_for_labels({label}, by_name, tree.children):
                 matching.append(it)
     taken = {str(l["agenda_item"]) for l in _logs_on(username, now.date())[1] if l.get("agenda_item")}
-    return pick_slot(items_on(matching, now.date().isoformat(), _DAY_NAMES[now.weekday()]), taken,
+    return pick_slot(items_on(matching, now.date().isoformat(), _DAY_NAMES[now.weekday()], day_off=day_off), taken,
                      now.hour * 60 + now.minute)
 
 
@@ -2277,6 +2423,8 @@ def act_on_action(action_id: str, payload: dict | None = None, username: str = D
     note = str(p.get("note") or "").strip()
 
     slot, on_time = _agenda_slot(username, data, action_id, action, datetime.now())
+    is_leisure = int(action.get("token_cost") or 0) > 0
+    ag_points, ag_tokens = agenda_rewards(on_time, is_leisure) if slot else (0, 0)
 
     try:
         outcome = perform_act(
@@ -2286,7 +2434,8 @@ def act_on_action(action_id: str, payload: dict | None = None, username: str = D
             in_agenda_extra=slot is not None,
             save=lambda d: _save_user(username, d),
             energy_penalty=0 if slot else ENERGY_PENALTY_OUT_OF_AGENDA,
-            agenda_points=AGENDA_POINTS if slot else 0,
+            agenda_points=ag_points,
+            agenda_tokens=ag_tokens,
         )
     except MarkError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2323,9 +2472,17 @@ def act_on_action(action_id: str, payload: dict | None = None, username: str = D
         "tokens_wasted": outcome.tokens_wasted,
         "tokens": int(data.get("metadata", {}).get("tokens", 0) or 0),
         "in_agenda": outcome.in_agenda,
-        # the slot of the agenda the act filled: no energy lost, points paid
-        "agenda": {"id": slot["id"], "label": slot.get("label"), "start": slot.get("start"), "end": slot.get("end"),
-                   "on_time": on_time, "points": outcome.agenda_points} if slot else None,
+        # the slot of the agenda the act filled: no energy lost, points & tokens paid (vv / v)
+        "agenda": {
+            "id": slot["id"],
+            "label": slot.get("label"),
+            "start": slot.get("start"),
+            "end": slot.get("end"),
+            "on_time": on_time,
+            "mark": slot_mark(str(slot["id"]), on_time),
+            "points": outcome.agenda_points,
+            "tokens": outcome.agenda_tokens,
+        } if slot else None,
         "energy_penalty": outcome.energy_penalty,
         "energy": int(data.get("metadata", {}).get("energy", 0) or 0),
         # the energy ran out on this act: the journey is back at stage 1

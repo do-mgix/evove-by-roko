@@ -66,6 +66,8 @@ class MediaFlowTest {
     @Test
     fun offersTheTitlesOfTheRecordsKind() {
         open()
+        rule.onNodeWithTag("hub-records").performClick()
+        rule.mainClock.advanceTimeBy(1000)
         rule.onNodeWithText("JOGOS [1–2H]").performClick()
         rule.mainClock.advanceTimeBy(1000)
         assertTrue(calls.toString(), calls.any { it == "GET /media?kind=jogo" })
@@ -78,6 +80,8 @@ class MediaFlowTest {
     @Test
     fun createsATitleFromTheSearch() {
         open()
+        rule.onNodeWithTag("hub-records").performClick()
+        rule.mainClock.advanceTimeBy(1000)
         rule.onNodeWithText("JOGOS [1–2H]").performClick()
         rule.mainClock.advanceTimeBy(1000)
         rule.onNodeWithText("OUTRO TÍTULO").performClick()
@@ -97,9 +101,7 @@ class MediaFlowTest {
     @Test
     fun listsTheTitlesFromThePlan() {
         open()
-        rule.onNodeWithTag("plan").performClick()
-        rule.mainClock.advanceTimeBy(500)
-        rule.onNodeWithTag("titles").performClick()
+        rule.onNodeWithTag("hub-titles").performClick()
         rule.mainClock.advanceTimeBy(1000)
         assertTrue(calls.toString(), calls.any { it == "GET /media" })
         rule.onNodeWithText("Mother 3").performClick()

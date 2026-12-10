@@ -113,6 +113,10 @@ class UserState(Base):
     # the day the shop's discoveries were last counted, and how many it used
     discover_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     discover_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # when the user last changed their schedule (for agenda-renewal lunar cycles)
+    agenda_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # when equal to today, today's schedule uses FOLGA slots
+    day_off_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     date: Mapped[date] = mapped_column(Date, server_default=text("(CURRENT_DATE)"), nullable=False)
     user: Mapped[User] = relationship(back_populates="state")
 
@@ -554,4 +558,37 @@ class UserEngine(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     passcode: Mapped[str] = mapped_column(String(8), nullable=False, unique=True)
     state: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+# a recurring lunar cycle (~/journal/lua): e.g. NOVA AGENDA every 2 moons
+class AgendaCycle(Base):
+    __tablename__ = "agenda_cycles"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(128), nullable=False)
+    moons: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # "agenda" (requires modifying agenda_items in evove before completion), "entertainment", or "custom"
+    kind: Mapped[str] = mapped_column(String(24), default="custom", nullable=False)
+    due_date: Mapped[date] = mapped_column(Date, nullable=False)
+    opened_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    completions: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+# a structured JSON document imported from ~/journal (or edited in evove), tied to a user
+class JournalDoc(Base):
+    __tablename__ = "journal_docs"
+    __table_args__ = (UniqueConstraint("user_id", "doc_key", name="uq_journal_docs_user_key"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    doc_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(128), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), default="registros", nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    item_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

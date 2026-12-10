@@ -62,7 +62,8 @@ def window_state(username: str, data: dict, action_id: str, now: datetime | None
 
 def perform_act(username: str, data: dict, action_id: str, option, note: str = "", *,
                 today_labels: set[str], in_agenda_extra: bool = False, save,
-                energy_penalty: int = ENERGY_PENALTY_OUT_OF_AGENDA, agenda_points: int = 0) -> ActOutcome:
+                energy_penalty: int = ENERGY_PENALTY_OUT_OF_AGENDA, agenda_points: int = 0,
+                agenda_tokens: int = 0) -> ActOutcome:
     """Run one act. `save(data)` persists the aggregate — each host has its own.
     An act filling a slot of the agenda passes no `energy_penalty` and the
     `agenda_points` it pays. Raises MarkError for an invalid tier before
@@ -87,6 +88,7 @@ def perform_act(username: str, data: dict, action_id: str, option, note: str = "
         skill_nodes_by_id=skill_nodes_by_id(),
         energy_penalty=energy_penalty,
         agenda_points=agenda_points,
+        agenda_tokens=agenda_tokens,
         # a leisure action that prices its tiers charges the chosen one
         token_cost=token_cost(tiers, option, 0) if tier_costs(tiers) else None,
     )

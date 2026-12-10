@@ -17,6 +17,8 @@ database still calls `build_points`.
 Pure constants; the modules that move a currency import them from here.
 """
 
+from datetime import date, timedelta
+
 BASE_MAX_TOKENS = 25
 
 # what a profile starts with, to fill its first shop
@@ -31,9 +33,36 @@ MIN_GAIN = 50
 MAX_GAIN = 2000
 
 
-# a slot of the day's agenda filled by its act; points only, on time or not —
-# being on time is shown, not paid (src.domain.agenda)
+# a slot of the day's agenda filled by its act:
+# - same day, outside the slot (`v`): AGENDA_POINTS + AGENDA_TOKENS_DAY (non-leisure)
+# - inside the slot or grace (`vv`): AGENDA_POINTS_ON_TIME + AGENDA_TOKENS_ON_TIME (non-leisure)
 AGENDA_POINTS = MIN_GAIN
+AGENDA_POINTS_ON_TIME = 100
+AGENDA_TOKENS_DAY = 1
+AGENDA_TOKENS_ON_TIME = 2
+
+# a completed lunar cycle (~/journal/lua)
+CYCLE_POINTS = 100
+DAYS_PER_MOON = 29.53
+
+
+def agenda_rewards(on_time: bool, is_leisure: bool = False) -> tuple[int, int]:
+    """Return (points, extra_tokens) for filling an agenda slot.
+
+    `vv` (on time) pays more than `v` (same day). Extra tokens apply to
+    non-leisure duties so scheduled leisure does not become a token generator.
+    """
+    points = AGENDA_POINTS_ON_TIME if on_time else AGENDA_POINTS
+    if is_leisure:
+        return points, 0
+    tokens = AGENDA_TOKENS_ON_TIME if on_time else AGENDA_TOKENS_DAY
+    return points, tokens
+
+
+def next_moon_due(from_date: date, moons: int) -> date:
+    """Advance a cycle's due date by `moons` synodic lunar cycles (~29.53 days each)."""
+    m = max(1, int(moons or 1))
+    return from_date + timedelta(days=round(m * DAYS_PER_MOON))
 
 
 def todo_reward(actions: int) -> int:

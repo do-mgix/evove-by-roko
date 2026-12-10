@@ -32,8 +32,9 @@ class ActOutcome:
     in_agenda: bool
     token_gain: int = 0
     tokens_wasted: int = 0
-    # points paid for filling a slot of the agenda
+    # points and extra tokens paid for filling a slot of the agenda (v / vv)
     agenda_points: int = 0
+    agenda_tokens: int = 0
     window_marks: int = 0
     log_only: bool = False
     # energy ran out on this act and the journey went back to stage 1
@@ -59,6 +60,7 @@ def apply_act(
     log_only: bool = False,
     token_cost: int | None = None,
     agenda_points: int = 0,
+    agenda_tokens: int = 0,
 ) -> ActOutcome:
     """Apply the act in place on `data`.
 
@@ -106,17 +108,19 @@ def apply_act(
     if token_cost is None:
         token_cost = _hydrate("token_cost", token_cost_lookup)
     token_gain = _hydrate("token_gain", token_gain_lookup)
+    extra_tokens = max(0, int(agenda_tokens or 0))
+    total_gain = token_gain + extra_tokens
 
     tokens = int(metadata.get("tokens", 0) or 0)
     tokens_wasted = 0
     if token_cost > 0:
         tokens -= token_cost          # may go negative: spending is not gated here
-    if token_gain > 0:
+    if total_gain > 0:
         cap = int(metadata.get("max_tokens", BASE_MAX_TOKENS) or BASE_MAX_TOKENS) + int(bonuses.get("max_tokens", 0) or 0)
         room = max(0, cap - tokens)
-        tokens_wasted = max(0, token_gain - room)
-        tokens += token_gain - tokens_wasted
-    if token_cost > 0 or token_gain > 0:
+        tokens_wasted = max(0, total_gain - room)
+        tokens += total_gain - tokens_wasted
+    if token_cost > 0 or total_gain > 0:
         metadata["tokens"] = tokens
 
     if agenda_points > 0:
@@ -147,9 +151,10 @@ def apply_act(
         marks=marks,
         log_content=log_content,
         token_cost=token_cost,
-        token_gain=token_gain,
+        token_gain=total_gain,
         tokens_wasted=tokens_wasted,
         agenda_points=max(0, agenda_points),
+        agenda_tokens=extra_tokens,
         energy_penalty=applied_energy_penalty,
         in_agenda=in_agenda,
         log_only=log_only,

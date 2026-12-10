@@ -271,13 +271,38 @@ object Api {
     suspend fun agendaDay(offset: Int = 0): AgendaDay = get("/agenda/day?offset=$offset")
     suspend fun agendaToday(): AgendaToday = get("/agenda/today")
     suspend fun agendaItems(): List<AgendaItem> = get<Items<AgendaItem>>("/agenda").items
-    /** A slot of the schedule: `day` is SEG…DOM, or * for every day. */
-    suspend fun createSlot(start: String, end: String, day: String, actionId: String, label: String): AgendaItem =
-        post("/agenda", obj("start" to start, "end" to end, "day" to day, "label" to label, "label_kind" to "action", "label_id" to actionId))
+    /** A slot of the schedule: `day` is SEG…DOM, FOLGA, or * for every day. */
+    suspend fun createSlot(start: String, end: String, day: String, actionId: String?, label: String): AgendaItem =
+        post("/agenda", obj("start" to start, "end" to end, "day" to day, "label" to label,
+            "label_kind" to (if (actionId != null) "action" else "text"), "label_id" to actionId))
+    suspend fun updateSlot(id: String, start: String, end: String): AgendaItem =
+        patch("/agenda/$id", obj("start" to start, "end" to end))
     suspend fun deleteAgendaItem(id: String): Ok = delete("/agenda/$id")
+    suspend fun toggleDayOff(on: Boolean? = null): DayOffState =
+        post("/agenda/day-off", if (on != null) obj("on" to on) else JsonObject(emptyMap()))
     suspend fun setThought(date: String, content: String, logId: Int?, mediaId: Int? = null): ThoughtSaid =
         put("/thoughts", obj("date" to date, "content" to content, "log_id" to logId, "media_id" to mediaId))
     suspend fun journal(date: String): Journal = get("/journal?date=$date")
+
+    // ------------------------------------------------------------ lunar cycles, tokens & journal archive
+
+    suspend fun cycles(): CycleList = get("/cycles")
+    suspend fun createCycle(title: String, moons: Int, dueDate: String?, kind: String, note: String? = null): CycleItem =
+        post("/cycles", obj("title" to title, "moons" to moons, "due_date" to dueDate, "kind" to kind, "note" to note))
+    suspend fun completeCycle(id: Int): CycleItem = post("/cycles/$id/done")
+    suspend fun deleteCycle(id: Int): Ok = delete("/cycles/$id")
+
+    suspend fun tokenHistory(): TokenHistoryResponse = get("/tokens/history")
+
+    suspend fun journalDocs(category: String? = null): JournalDocList =
+        get(if (category != null) "/journal/docs?category=$category" else "/journal/docs")
+    suspend fun journalDoc(key: String): JournalDoc = get("/journal/docs/${enc(key)}")
+    suspend fun addJournalItem(key: String, item: JsonObject): JournalDoc =
+        post("/journal/docs/${enc(key)}/items", obj("item" to item, "prepend" to true))
+    suspend fun updateJournalItem(key: String, index: Int, patch: JsonObject): JournalDoc =
+        patch("/journal/docs/${enc(key)}/items/$index", patch)
+    suspend fun deleteJournalItem(key: String, index: Int): JournalDoc =
+        delete("/journal/docs/${enc(key)}/items/$index")
 
     // ------------------------------------------------------------ media
 

@@ -88,7 +88,9 @@ enum class Icon(val glyph: Glyph) {
     DICE(g("M5.5 5.5 H18.5 V18.5 H5.5 Z", 9 to 9, 15 to 15, 12 to 12)),
     BOLT(g("M13 3.5 L6.5 13 H11.5 L10.5 20.5 L17.5 10.5 H12.5 Z")),
     SCAN(g("M4 8 V4 H8 M16 4 H20 V8 M20 16 V20 H16 M8 20 H4 V16", 12 to 12)),
-    AMULET(g("M7 4.5 L12 11 L17 4.5 M12 13 L15.5 16.5 L12 20 L8.5 16.5 Z"));
+    AMULET(g("M7 4.5 L12 11 L17 4.5 M12 13 L15.5 16.5 L12 20 L8.5 16.5 Z")),
+    MOON(g("M18 14.5 A6.8 6.8 0 0 1 9.5 6 A7 7 0 1 0 18 14.5 Z")),
+    SUN(g("M8.5 12 A3.5 3.5 0 1 0 15.5 12 A3.5 3.5 0 1 0 8.5 12 Z M12 3.5 V5.5 M12 18.5 V20.5 M3.5 12 H5.5 M18.5 12 H20.5 M6 6 L7.5 7.5 M16.5 16.5 L18 18 M18 6 L16.5 7.5 M7.5 16.5 L6 18"));
 
     companion object {
         /** The icons a built button may wear, in the order a long press walks them. */

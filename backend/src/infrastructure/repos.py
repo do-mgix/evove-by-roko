@@ -198,6 +198,8 @@ def _user_to_dict(s: Session, u: orm.User) -> dict:
         "recover_uses": state.recover_uses if state else 0,
         "discover_date": _date_iso(state.discover_date) if state else None,
         "discover_used": state.discover_used if state else 0,
+        "agenda_updated_at": _iso_dt(state.agenda_updated_at) if state else None,
+        "day_off_date": _date_iso(state.day_off_date) if state else None,
         "nickname": u.nickname,
         "date": _date_iso(state.date) if state else None,
         "tutorial": {
@@ -268,6 +270,8 @@ def _write_state(s: Session, u: orm.User, data: dict):
     state.recover_uses = int(md.get("recover_uses", 0) or 0)
     state.discover_date = _parse_date(md.get("discover_date"))
     state.discover_used = int(md.get("discover_used", 0) or 0)
+    if "day_off_date" in md:
+        state.day_off_date = _parse_date(md.get("day_off_date"))
 
 
 def _write_tutorial(s: Session, u: orm.User, data: dict):
@@ -572,7 +576,7 @@ def _agenda_to_dict(r: orm.AgendaItem) -> dict:
     }
 
 
-def save_agenda_items(username: str, items: list[dict]) -> None:
+def save_agenda_items(username: str, items: list[dict], *, stamp_change: bool = True) -> None:
     s = SessionLocal()
     try:
         u = _ensure_user(s, username)
@@ -590,7 +594,44 @@ def save_agenda_items(username: str, items: list[dict]) -> None:
                 label_kind=str(it.get("label_kind", "text") or "text")[:16],
                 label_id=it.get("label_id") or None,
             ))
+        if stamp_change:
+            state = s.execute(select(orm.UserState).where(orm.UserState.user_id == u.id)).scalar_one_or_none()
+            if state is not None:
+                state.agenda_updated_at = datetime.now().replace(microsecond=0)
         s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
+def is_day_off(username: str, day: date) -> bool:
+    s = SessionLocal()
+    try:
+        u = _get_user(s, username)
+        if not u:
+            return False
+        state = s.execute(select(orm.UserState).where(orm.UserState.user_id == u.id)).scalar_one_or_none()
+        return bool(state and state.day_off_date == day)
+    finally:
+        s.close()
+
+
+def set_day_off(username: str, day: date, on: bool | None = None) -> bool:
+    """Toggle or set whether `day` uses the FOLGA schedule. Returns the new state."""
+    s = SessionLocal()
+    try:
+        u = _ensure_user(s, username)
+        state = s.execute(select(orm.UserState).where(orm.UserState.user_id == u.id)).scalar_one_or_none()
+        if state is None:
+            state = orm.UserState(user_id=u.id)
+            s.add(state)
+        cur = state.day_off_date == day
+        target = (not cur) if on is None else bool(on)
+        state.day_off_date = day if target else None
+        s.commit()
+        return target
     except Exception:
         s.rollback()
         raise

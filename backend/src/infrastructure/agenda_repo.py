@@ -469,3 +469,156 @@ def set_thought(username: str, day: date, log_id: int | None, content: str, medi
         raise
     finally:
         s.close()
+
+
+# ---------- lunar cycles (~/journal/lua) ----------
+
+CYCLE_KINDS = ("agenda", "entertainment", "custom")
+
+
+def _cycle_dict(c: orm.AgendaCycle, agenda_updated_at: datetime | None) -> dict:
+    today = date.today()
+    days_left = (c.due_date - today).days
+    overdue = days_left <= 0
+    requires_agenda = c.kind == "agenda"
+    agenda_changed = bool(agenda_updated_at and agenda_updated_at > c.opened_at)
+    ready = (not requires_agenda) or agenda_changed
+    return {
+        "id": c.id,
+        "title": c.title,
+        "moons": int(c.moons),
+        "kind": c.kind,
+        "due_date": _iso(c.due_date),
+        "days_left": days_left,
+        "overdue": overdue,
+        "requires_agenda": requires_agenda,
+        "agenda_changed": agenda_changed,
+        "ready": ready,
+        "opened_at": _iso(c.opened_at),
+        "last_done_at": _iso(c.last_done_at),
+        "completions": int(c.completions or 0),
+        "note": c.note,
+    }
+
+
+def _agenda_updated_at(s, user_id: int) -> datetime | None:
+    st = s.execute(select(orm.UserState).where(orm.UserState.user_id == user_id)).scalar_one_or_none()
+    return st.agenda_updated_at if st else None
+
+
+def _get_cycle(s, user_id: int, cycle_id: int) -> orm.AgendaCycle:
+    c = s.get(orm.AgendaCycle, int(cycle_id))
+    if not c or c.user_id != user_id:
+        raise AgendaError(f"cycle {cycle_id} not found", 404)
+    return c
+
+
+def list_cycles(username: str) -> list[dict]:
+    s = SessionLocal()
+    try:
+        u = _user(s, username)
+        upd = _agenda_updated_at(s, u.id)
+        rows = s.execute(
+            select(orm.AgendaCycle).where(orm.AgendaCycle.user_id == u.id).order_by(orm.AgendaCycle.due_date.asc(), orm.AgendaCycle.id.asc())
+        ).scalars().all()
+        return [_cycle_dict(c, upd) for c in rows]
+    finally:
+        s.close()
+
+
+def create_cycle(username: str, title, moons: int = 1, due_date=None, kind: str = "custom", note: str | None = None) -> dict:
+    from src.domain.economy import next_moon_due
+
+    s = SessionLocal()
+    try:
+        u = _user(s, username)
+        m = max(1, min(24, int(moons or 1)))
+        k = kind if kind in CYCLE_KINDS else "custom"
+        due = _clean_date(due_date) or next_moon_due(date.today(), m)
+        now = _now()
+        c = orm.AgendaCycle(
+            user_id=u.id,
+            title=_clean_title(title),
+            moons=m,
+            kind=k,
+            due_date=due,
+            opened_at=now,
+            completions=0,
+            note=(str(note).strip()[:255] if note else None),
+            created_at=now,
+        )
+        s.add(c)
+        s.commit()
+        return _cycle_dict(c, _agenda_updated_at(s, u.id))
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
+def update_cycle(username: str, cycle_id: int, change: dict) -> dict:
+    s = SessionLocal()
+    try:
+        u = _user(s, username)
+        c = _get_cycle(s, u.id, cycle_id)
+        if "title" in change:
+            c.title = _clean_title(change["title"])
+        if "moons" in change and change["moons"] is not None:
+            c.moons = max(1, min(24, int(change["moons"])))
+        if "due_date" in change and change["due_date"]:
+            c.due_date = _clean_date(change["due_date"])
+        if "kind" in change and change["kind"] in CYCLE_KINDS:
+            c.kind = change["kind"]
+        if "note" in change:
+            c.note = str(change["note"]).strip()[:255] if change["note"] else None
+        s.commit()
+        return _cycle_dict(c, _agenda_updated_at(s, u.id))
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
+def complete_cycle(username: str, cycle_id: int) -> dict:
+    """Complete a lunar cycle and advance its due date by `moons` moons.
+
+    A cycle with `kind == "agenda"` requires the user to actually modify their
+    agenda in Evove (`user_state.agenda_updated_at > opened_at`) first.
+    """
+    from src.domain.economy import next_moon_due
+
+    s = SessionLocal()
+    try:
+        u = _user(s, username)
+        c = _get_cycle(s, u.id, cycle_id)
+        upd = _agenda_updated_at(s, u.id)
+        if c.kind == "agenda" and not (upd and upd > c.opened_at):
+            raise AgendaError("altere a agenda no evove antes de concluir este ciclo", 409)
+        now = _now()
+        base_day = max(date.today(), c.due_date)
+        c.last_done_at = now
+        c.opened_at = now
+        c.due_date = next_moon_due(base_day, c.moons)
+        c.completions = int(c.completions or 0) + 1
+        s.commit()
+        return _cycle_dict(c, upd)
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
+def delete_cycle(username: str, cycle_id: int) -> None:
+    s = SessionLocal()
+    try:
+        u = _user(s, username)
+        s.delete(_get_cycle(s, u.id, cycle_id))
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()

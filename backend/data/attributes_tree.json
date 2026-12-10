@@ -821,6 +821,7 @@
     { "action": "SÉRIE", "code": "5000018", "parent": null, "log_only": true, "type": 0, "diff": 0, "cost": 0, "token_cost": 3, "token_gain": 0, "tiers": {"unit": "ep", "bounds": [1, 2, 3, 4, 6], "labels": ["<1 ep", "1 ep", "2 ep", "3 ep", "4–5 ep", "6+ ep"], "cost": [1, 3, 6, 9, 12, 18]} },
     { "action": "FILME", "code": "5000019", "parent": null, "log_only": true, "type": 0, "diff": 0, "cost": 0, "token_cost": 3, "token_gain": 0, "tiers": {"unit": "min", "bounds": [30, 60, 90, 120, 150], "cost": [1, 2, 3, 3, 4, 4]} },
     { "action": "LEITURA", "code": "5000020", "parent": null, "log_only": true, "type": 0, "diff": 0, "cost": 0, "token_cost": 1, "token_gain": 0, "tiers": {"unit": "min", "bounds": [10, 20, 40, 60, 120], "cost": [1, 1, 1, 1, 2, 2]} },
-    { "action": "VAGAS", "code": "5000021", "parent": null, "log_only": true, "type": 0, "diff": 0, "cost": 0, "token_cost": 0, "token_gain": 2, "tiers": {"unit": "min", "bounds": [10, 20, 40, 60, 120]} }
+    { "action": "VAGAS", "code": "5000021", "parent": null, "log_only": true, "type": 0, "diff": 0, "cost": 0, "token_cost": 0, "token_gain": 2, "tiers": {"unit": "min", "bounds": [10, 20, 40, 60, 120]} },
+    { "action": "TERAPIA", "code": "5000022", "parent": null, "log_only": true, "type": 0, "diff": 0, "cost": 0, "token_cost": 0, "token_gain": 0, "tiers": {"unit": "min", "bounds": [15, 30, 45, 60, 90]} }
   ]
 }

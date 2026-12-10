@@ -114,7 +114,16 @@ data class ActResult(
 )
 
 @Serializable
-data class ActSlot(val id: String = "", val label: String = "", val start: String? = null, val end: String? = null, val onTime: Boolean = false, val points: Int = 0)
+data class ActSlot(
+    val id: String = "",
+    val label: String = "",
+    val start: String? = null,
+    val end: String? = null,
+    val onTime: Boolean = false,
+    val mark: String? = null,
+    val points: Int = 0,
+    val tokens: Int = 0,
+)
 
 @Serializable
 data class ActionWindow(val windowMarks: Int = 0, val limit: Int = 0, val hours: Int = 0, val options: List<TierOption> = emptyList())
@@ -244,9 +253,10 @@ data class LogEntry(
     val marks: Int = 0,
     val tokens: Int = 0,
     val order: Int = 0,
-    /** the agenda slot the act filled, and whether on time */
+    /** the agenda slot the act filled, and whether on time (vv / v) */
     val agendaItem: String? = null,
     val onTime: Boolean = false,
+    val mark: String? = null,
 )
 
 @Serializable
@@ -270,6 +280,7 @@ data class AgendaItem(
     val actionName: String? = null,
     val logId: Int? = null,
     val onTime: Boolean = false,
+    val mark: String? = null,
     val state: String? = null,
 )
 
@@ -277,9 +288,111 @@ data class AgendaItem(
 data class AgendaToday(
     val date: String = "",
     val day: String = "",
+    val weekday: String = "",
+    val dayOff: Boolean = false,
     val items: List<AgendaItem> = emptyList(),
     val points: Int = 0,
+    val pointsOnTime: Int = 100,
+    val tokensDay: Int = 1,
+    val tokensOnTime: Int = 2,
     val graceMinutes: Int = 30,
+    val cyclesDue: Int = 0,
+)
+
+@Serializable
+data class DayOffState(val date: String = "", val dayOff: Boolean = false)
+
+/** A lunar cycle (~/journal/lua), e.g. NOVA AGENDA every 2 moons. */
+@Serializable
+data class CycleItem(
+    val id: Int,
+    val title: String,
+    val moons: Int = 1,
+    val kind: String = "custom",
+    val dueDate: String = "",
+    val daysLeft: Int = 0,
+    val overdue: Boolean = false,
+    val requiresAgenda: Boolean = false,
+    val agendaChanged: Boolean = false,
+    val ready: Boolean = true,
+    val openedAt: String = "",
+    val lastDoneAt: String? = null,
+    val completions: Int = 0,
+    val note: String? = null,
+    val reward: Int = 0,
+    val points: Int = 0,
+)
+
+@Serializable
+data class CycleList(val items: List<CycleItem> = emptyList(), val reward: Int = 100)
+
+/** Daily token ledger: live logs + imported ~/journal/token-history. */
+@Serializable
+data class TokenLogEntry(
+    val id: Int = 0,
+    val time: String = "",
+    val action: String = "",
+    val tokens: Int = 0,
+    val mark: String? = null,
+)
+
+@Serializable
+data class TokenDay(
+    val date: String = "",
+    val gained: Int = 0,
+    val spent: Int = 0,
+    val net: Int = 0,
+    val entries: List<TokenLogEntry> = emptyList(),
+)
+
+@Serializable
+data class TokenArchiveEntry(
+    val action: String = "",
+    val delta: String? = null,
+    val note: String? = null,
+    val raw: String = "",
+)
+
+@Serializable
+data class TokenArchiveBalance(val value: Int = 0, val unit: String = "t", val note: String? = null)
+
+@Serializable
+data class TokenArchiveDay(
+    val dateRaw: String = "",
+    val date: String? = null,
+    val entries: List<TokenArchiveEntry> = emptyList(),
+    val balances: List<TokenArchiveBalance> = emptyList(),
+)
+
+@Serializable
+data class TokenHistoryResponse(
+    val balance: Int = 0,
+    val maxTokens: Int = 25,
+    val days: List<TokenDay> = emptyList(),
+    val archive: List<TokenArchiveDay> = emptyList(),
+)
+
+/** A converted ~/journal JSON document stored in the DB for this user. */
+@Serializable
+data class JournalDocMeta(
+    val docKey: String,
+    val title: String,
+    val category: String = "registros",
+    val itemCount: Int = 0,
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class JournalDocList(val items: List<JournalDocMeta> = emptyList(), val categories: List<String> = emptyList())
+
+@Serializable
+data class JournalDoc(
+    val docKey: String,
+    val title: String,
+    val category: String = "registros",
+    val itemCount: Int = 0,
+    val updatedAt: String = "",
+    val payload: JsonObject = JsonObject(emptyMap()),
 )
 
 @Serializable
@@ -474,6 +587,7 @@ data class DayLog(
     val order: Int = 0,
     val agendaItem: String? = null,
     val onTime: Boolean = false,
+    val mark: String? = null,
     val thought: Thought? = null,
     /** the kind of title its thought is tagged with, for a leisure action */
     val kind: String? = null,

@@ -5,6 +5,20 @@ preferred storage and pass normalized labels here.
 """
 
 DAY_NAMES = ("SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM")
+OFF_DAY = "FOLGA"
+VALID_DAYS = ("*",) + DAY_NAMES + (OFF_DAY,)
+
+# Leisure actions that match a generic "ENTRETENIMENTO" / "LAZER" schedule slot
+ENTERTAINMENT_LABELS = frozenset({"ENTRETENIMENTO", "LAZER"})
+ENTERTAINMENT_ACTIONS = frozenset({"SÉRIE", "FILME", "JOGOS", "VÍDEO", "MÚSICA", "LEITURA"})
+
+
+def slot_mark(agenda_item: str | None, on_time: bool) -> str | None:
+    """The journal's mark for an act: 'vv' when inside its slot (or grace),
+    'v' when it filled a slot on the same day, None when outside the agenda."""
+    if not agenda_item:
+        return None
+    return "vv" if on_time else "v"
 
 
 def normalize(label: str) -> str:
@@ -106,11 +120,22 @@ def leaves_for_labels(
 GRACE_MINUTES = 30
 
 
-def items_on(items, iso_date: str, day_name: str) -> list[dict]:
+def items_on(items, iso_date: str, day_name: str, *, day_off: bool = False) -> list[dict]:
     """The items of one day — dated that day, of its weekday, or of every day —
-    by start time, the ones without a time last."""
-    out = [it for it in items or []
-           if it.get("date") == iso_date or (not it.get("date") and it.get("day") in ("*", day_name))]
+    by start time, the ones without a time last.
+
+    When `day_off` is True and the user has FOLGA slots defined, FOLGA slots
+    replace the weekday/'*' recurring schedule while dated events for that date
+    still appear.
+    """
+    items = items or []
+    has_folga = day_off and any(not it.get("date") and it.get("day") == OFF_DAY for it in items)
+    if has_folga:
+        out = [it for it in items
+               if it.get("date") == iso_date or (not it.get("date") and it.get("day") == OFF_DAY)]
+    else:
+        out = [it for it in items
+               if it.get("date") == iso_date or (not it.get("date") and it.get("day") in ("*", day_name))]
     return sorted(out, key=lambda it: (minutes(it.get("start")) is None, minutes(it.get("start")) or 0, str(it.get("id"))))
 
 

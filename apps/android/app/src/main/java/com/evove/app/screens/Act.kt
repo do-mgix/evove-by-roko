@@ -238,8 +238,10 @@ fun ActScreen(onHome: () -> Unit, sandbox: Boolean = false) {
                         listOfNotNull(r.claimed?.takeIf { it.ranks > 0 }?.let {
                             Line("system", "${it.ranks} ${if (it.ranks == 1) "rank reclamado" else "ranks reclamados"}: +${it.points} pontos · +${it.tokens} tokens")
                         }, r.agenda?.let {
-                            // a slot of the agenda filled: the hp kept, points paid
-                            Line("system", "agenda: +${it.points} pontos, hp poupado" + if (it.onTime) " · no horário" else "")
+                            // a slot of the agenda filled: vv (on time) or v (same day), hp kept, points & extra tokens paid
+                            val mk = it.mark ?: if (it.onTime) "vv" else "v"
+                            val tok = if (it.tokens > 0) " · +${it.tokens}t" else ""
+                            Line("system", "agenda $mk: +${it.points} pts$tok · hp poupado")
                         }),
                 )
                 // an act can open a module, and changes the points and tokens on top
