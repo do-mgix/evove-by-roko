@@ -15,7 +15,7 @@ from pathlib import Path
 # ---------- active data (activedata26, data25, data24) ----------
 
 _DAY_HEADER = re.compile(
-    r"^(?:(?P<seq>\d{1,4})\s+)?"
+    r"^(?:(?P<seq>\d{1,3})\s+)?"
     r"(?:(?P<wd>mo|tu|we|th|fr|sa|su)\s+)?"
     r"(?P<ddmm>\d{4})"
     r"(?:\s+(?P<wake>\S+))?"
@@ -26,22 +26,40 @@ _DAY_HEADER = re.compile(
 _PERIOD_LINE = re.compile(r"^(mo|ev|ni)\s+(.+)$", re.IGNORECASE)
 
 
-def _ddmm_to_iso(ddmm: str, year: int) -> str | None:
+def _ddmm_to_iso(ddmm: str, year: int, *, prev_date: date | None = None) -> str | None:
     if len(ddmm) != 4 or not ddmm.isdigit():
         return None
     d, m = int(ddmm[:2]), int(ddmm[2:])
     if not (1 <= m <= 12 and 1 <= d <= 31):
         return None
     try:
-        return date(year, m, d).isoformat()
+        cand = date(year, m, d)
     except ValueError:
         return None
+    # Handle month-rollover typos in manual logs (e.g. 3011 -> 0111..0811 -> 0912)
+    if prev_date is not None and cand < prev_date:
+        if prev_date.month == m and d < prev_date.day and m < 12:
+            try:
+                cand = date(year, m + 1, d)
+            except ValueError:
+                pass
+        elif prev_date.month - m >= 1 and d >= prev_date.day - 28:
+            try:
+                cand2 = date(year, prev_date.month, d)
+                if cand2 >= prev_date:
+                    cand = cand2
+                elif prev_date.month < 12:
+                    cand = date(year, prev_date.month + 1, d)
+            except ValueError:
+                pass
+    return cand.isoformat()
 
 
 def parse_active_data(text: str, year: int = 2026) -> dict:
     """Parse activedata26 / data25 / data24 into a list of day records (newest first)."""
     days: list[dict] = []
     cur: dict | None = None
+    prev_dt: date | None = None
 
     for raw in text.splitlines():
         stripped = raw.strip()
@@ -54,11 +72,14 @@ def parse_active_data(text: str, year: int = 2026) -> dict:
             # guard against matching a 4-digit bus number inside a day (e.g. "2110")
             d, mo = int(ddmm[:2]), int(ddmm[2:])
             if 1 <= d <= 31 and 1 <= mo <= 12:
+                iso = _ddmm_to_iso(ddmm, year, prev_date=prev_dt)
+                if iso:
+                    prev_dt = date.fromisoformat(iso)
                 cur = {
                     "seq": int(m.group("seq")) if m.group("seq") else None,
                     "weekday": (m.group("wd") or "").lower() or None,
                     "date_raw": ddmm,
-                    "date": _ddmm_to_iso(ddmm, year),
+                    "date": iso,
                     "wake": m.group("wake"),
                     "sleep": m.group("sleep"),
                     "items": [],
@@ -141,15 +162,19 @@ def parse_token_history(text: str, year: int = 2026) -> dict:
     """Parse ~/journal/token-history into daily ledgers (newest first)."""
     days: list[dict] = []
     cur: dict | None = None
+    prev_dt: date | None = None
 
     for raw in text.splitlines():
         s = raw.strip()
         if not s or s.startswith(("<<<<<<<", "=======", ">>>>>>>")):
             continue
         if re.match(r"^\d{4}$", s):
+            iso = _ddmm_to_iso(s, year, prev_date=prev_dt)
+            if iso:
+                prev_dt = date.fromisoformat(iso)
             cur = {
                 "date_raw": s,
-                "date": _ddmm_to_iso(s, year),
+                "date": iso,
                 "entries": [],
                 "balances": [],
             }
