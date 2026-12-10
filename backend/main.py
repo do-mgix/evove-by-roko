@@ -48,7 +48,7 @@ from src.infrastructure.static_data import (  # noqa: E402
     skill_nodes_by_id,
 )
 from src.infrastructure import repos  # noqa: E402
-from src.infrastructure import agenda_repo, engine_repo, journal_repo, journey_repo, media_repo, social_repo  # noqa: E402
+from src.infrastructure import agenda_repo, engine_repo, journal_repo, journey_repo, media_repo, profile_repo, social_repo  # noqa: E402
 from src.infrastructure import auth  # noqa: E402
 from src.infrastructure import mailer  # noqa: E402
 
@@ -666,21 +666,21 @@ def delete_account(payload: dict | None = Body(None), username: str = Depends(cu
 
 @app.post("/auth/me/reset")
 def reset_account(payload: dict | None = Body(None), username: str = Depends(current_username)):
-    """Start the profile over: every piece of its data — actions, logs,
-    attributes, points, discoveries, agenda, journey, allies, its evove — is
-    erased and it begins again from the first step, under the same name,
-    password and e-mail. Every session ends with it; the answer is a new one
-    for this device. Body: {password}, as for deleting the account."""
+    """Reset the active progression of this login (unlocked actions, attribute
+    ranks, points, discoveries, equipment, engine/tutorial) back to the first
+    step — while keeping the login's logs, thoughts, agenda, cycles, media and
+    journal_docs intact (rule: registros por login). Body: {password}."""
     password = str((payload or {}).get("password", ""))
     stored = repos.get_password_hash(username)
     if not stored or not auth.verify_password(password, stored):
         raise HTTPException(status_code=403, detail="wrong password")
-    email = repos.get_email(username)
-    repos.delete_user(username)
-    initial, initial_sequences = _initial_profile(username)
-    repos.create_user(username, initial, initial_sequences, password_hash=stored)
-    if email:
-        repos.set_email(username, email)
+    fresh = _fresh_snapshot()
+    profiles = profile_repo.ensure_active(username, _snapshot(username))
+    active = next((p for p in profiles if p["active"]), None)
+    if active:
+        profile_repo.reset_profile_snapshot(username, active["id"], fresh)
+    _mount(username, fresh, message="PROGRESSO REINICIADO.")
+    # refresh token so callers expecting Session keep working seamlessly
     return _issue_session(username)
 
 
@@ -2725,7 +2725,7 @@ def _give_first(username: str, data: dict, state: dict) -> bool:
     names += random.Random().sample([n for n in pool if n not in names], max(0, min(_GIVEN, len(pool)) - len(names)))
     for n in names:
         code = templates[n]["code"]
-        if code not in actions:
+        if code not in actions or actions[code].get("deleted"):
             actions[code] = _owned_action(code, n, templates[n])
     _save_user(username, data)
     social_repo.add_discoveries(username, names)
@@ -3007,10 +3007,35 @@ def _snapshot(username: str) -> dict:
     }
 
 
-def _mount(username: str, snap: dict) -> list[dict]:
+def _fresh_snapshot() -> dict:
+    """A clean starting progression inside a login: no marks, no ranks, fresh engine.
+    Logs, thoughts, agenda, cycles, media and journal_docs belong to the login."""
+    return {
+        "a": [],
+        "l": [],
+        "c": {},
+        "m": {
+            "marks": 0,
+            "build_points": INITIAL_POINTS,
+            "tokens": 0,
+            "max_tokens": BASE_MAX_TOKENS,
+            "skill_points": 0,
+            "energy": journey_mode.BASE_MAX_ENERGY,
+            "stage": 1,
+            "journey_resets": 0,
+        },
+        "s": [],
+        "d": [],
+        "q": {},
+        "e": engine.fresh(random.Random()),
+    }
+
+
+def _mount(username: str, snap: dict, *, message: str = "SAVE MONTADO.") -> list[dict]:
     """Puts a save in place of what the profile had of the same kind. The
     patches stay, and so does every action one of them is built on; the logs,
-    thoughts and agenda are not touched. Returns what is said about it."""
+    thoughts, agenda, cycles, media and journal_docs are not touched. Returns
+    what is said about it."""
     now = datetime.now()
     data = _load_user(username)
     templates = repos.load_action_templates()
@@ -3043,7 +3068,7 @@ def _mount(username: str, snap: dict) -> list[dict]:
     _save_user(username, data)
     repos.replace_leaf_scores(username, [(k, mk, r) for k, mk, r in snap.get("l") or []], now)
     repos.replace_rank_claims(username, {str(k): int(v) for k, v in (snap.get("c") or {}).items()})
-    social_repo.add_discoveries(username, [n for n in snap.get("d") or [] if n in templates])
+    social_repo.replace_discoveries(username, [n for n in snap.get("d") or [] if n in templates])
     journey_repo.replace_equipment(username, {k: bool(v) for k, v in (snap.get("q") or {}).items()
                                               if k in equipment.ITEMS_BY_ID})
     state, _code = engine_repo.load(username)
@@ -3053,10 +3078,94 @@ def _mount(username: str, snap: dict) -> list[dict]:
     if isinstance(dungeon, dict) and dungeon.get("ending") in ("left", "entity"):
         # left behind: whoever mounts it walks the journey again
         mounted["dungeon"] = None
-    line = {"entity": "system", "text": "SAVE MONTADO."}
+    _give_first(username, _load_user(username), mounted)
+    line = {"entity": "system", "text": message}
     mounted["line"] = {**line, "at": now.isoformat(timespec="seconds")}
     engine_repo.save(username, mounted)
     return [line]
+
+
+# ---------------------------------------------------------------- inner user profiles (registro por login)
+
+def _profile_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except profile_repo.ProfileError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+@app.get("/profiles")
+def profiles_list(username: str = Depends(current_username)):
+    """Progression users ("usuários") inside this login. All of them share the
+    same logs, thoughts, agenda, cycles, media and journal_docs of this login."""
+    items = _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    return {"login": username, "logs": social_repo.count_logs(username), "items": items}
+
+
+@app.post("/profiles")
+def profiles_create(payload: dict | None = None, username: str = Depends(current_username)):
+    """Body: {name?}. Creates a new progression user inside this login and
+    switches to it, starting with fresh actions/ranks/attributes while keeping
+    every log, thought, agenda slot and journal doc of this login intact."""
+    p = payload or {}
+    fresh = _fresh_snapshot()
+    created = _profile_call(profile_repo.create_profile, username, p.get("name"), _snapshot(username), fresh)
+    _mount(username, fresh, message=f"USUÁRIO {created['name'].upper()} CRIADO.")
+    # persist the handed-out starter actions onto the newly active profile snapshot
+    items = _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    state, code = engine_repo.load(username)
+    return {
+        "profile": next((x for x in items if x["id"] == created["id"]), created),
+        "items": items,
+        "engine": _engine_view(username, state, code),
+    }
+
+
+@app.post("/profiles/{profile_id}/use")
+def profiles_use(profile_id: int, username: str = Depends(current_username)):
+    """Switch to another progression user inside this login. Logs and journal
+    stay untouched; only unlocked actions, attribute ranks, points, tokens,
+    discoveries, equipment and the engine swap."""
+    _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    view, target_snap = _profile_call(profile_repo.activate_profile, username, profile_id, _snapshot(username))
+    _mount(username, target_snap, message=f"USUÁRIO {view['name'].upper()}.")
+    items = _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    state, code = engine_repo.load(username)
+    return {
+        "profile": next((x for x in items if x["id"] == view["id"]), view),
+        "items": items,
+        "engine": _engine_view(username, state, code),
+    }
+
+
+@app.post("/profiles/{profile_id}/reset")
+def profiles_reset(profile_id: int, username: str = Depends(current_username)):
+    """Reset only the progression of `profile_id` inside this login, keeping
+    the login's logs, thoughts, agenda and journal_docs intact."""
+    _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    fresh = _fresh_snapshot()
+    view, was_active = _profile_call(profile_repo.reset_profile_snapshot, username, profile_id, fresh)
+    if was_active:
+        _mount(username, fresh, message=f"{view['name'].upper()} REINICIADO.")
+    items = _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    state, code = engine_repo.load(username)
+    return {
+        "profile": next((x for x in items if x["id"] == view["id"]), view),
+        "items": items,
+        "engine": _engine_view(username, state, code),
+    }
+
+
+@app.delete("/profiles/{profile_id}")
+def profiles_delete(profile_id: int, username: str = Depends(current_username)):
+    """Delete a progression user slot inside this login. Never deletes logs."""
+    _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    was_active, next_snap = _profile_call(profile_repo.delete_profile, username, profile_id, _snapshot(username))
+    if was_active and next_snap is not None:
+        _mount(username, next_snap, message="USUÁRIO REMOVIDO.")
+    items = _profile_call(profile_repo.ensure_active, username, _snapshot(username))
+    state, code = engine_repo.load(username)
+    return {"ok": True, "items": items, "engine": _engine_view(username, state, code)}
 
 
 @app.get("/save")

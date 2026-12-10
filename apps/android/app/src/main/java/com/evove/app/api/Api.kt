@@ -363,10 +363,17 @@ object Api {
     suspend fun engineEvents(events: List<JsonObject>): EngineView = post("/engine/events", obj("events" to JsonArray(events)))
     suspend fun passcode(code: String): EngineView = post("/engine/passcode", obj("code" to code))
 
-    // ------------------------------------------------------------ saves
+    // ------------------------------------------------------------ saves & inner users (registro por login)
 
     suspend fun saveCode(): SaveCode = get("/save")
     suspend fun mountSave(code: String): EngineView = post("/save/mount", obj("code" to code))
+
+    suspend fun profiles(): ProfileList = get("/profiles")
+    suspend fun createProfile(name: String? = null): ProfileSwitched =
+        post("/profiles", if (name.isNullOrBlank()) JsonObject(emptyMap()) else obj("name" to name.trim()))
+    suspend fun useProfile(id: Int): ProfileSwitched = post("/profiles/$id/use")
+    suspend fun resetProfile(id: Int): ProfileSwitched = post("/profiles/$id/reset")
+    suspend fun deleteProfile(id: Int): ProfileSwitched = delete("/profiles/$id")
 
     // ------------------------------------------------------------ the sandbox
 

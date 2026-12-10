@@ -59,6 +59,27 @@ def add_discoveries(username: str, names: list[str]) -> None:
         s.close()
 
 
+def replace_discoveries(username: str, names: list[str]) -> None:
+    """Replace every shop discovery of `username` with `names`."""
+    s = SessionLocal()
+    try:
+        u = _user(s, username)
+        s.query(orm.UserDiscovery).filter_by(user_id=u.id).delete()
+        s.flush()
+        now = datetime.now().replace(microsecond=0)
+        seen = set()
+        for name in names:
+            if name not in seen:
+                s.add(orm.UserDiscovery(user_id=u.id, action_name=name, discovered_at=now))
+                seen.add(name)
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
 # ---------- usage ----------
 
 def act_counts(username: str, days: int | None = None) -> dict[str, dict]:

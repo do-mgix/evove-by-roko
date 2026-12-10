@@ -44,8 +44,8 @@ class AccountsFlowTest {
         rule.waitForIdle()
         rule.onNodeWithTag("manage").performClick()
         rule.onNodeWithText("TQZMKP").performClick()
-        rule.onNodeWithText("REINICIAR TUDO").performClick()
-        rule.onAllNodesWithText("REINICIAR TUDO")[0].performClick()
+        rule.onNodeWithText("REINICIAR PROGRESSO").performClick()
+        rule.onAllNodesWithText("REINICIAR PROGRESSO")[0].performClick()
         rule.waitForIdle()
         assertEquals(listOf("POST /auth/me/reset"), calls)
         assertEquals("tqzmkp", reset)
@@ -60,11 +60,37 @@ class AccountsFlowTest {
         rule.waitForIdle()
         rule.onNodeWithTag("manage").performClick()
         rule.onNodeWithText("TQZMKP").performClick()
-        rule.onNodeWithText("APAGAR PARA SEMPRE").performClick()
-        rule.onAllNodesWithText("APAGAR PARA SEMPRE")[0].performClick()
+        rule.onNodeWithText("APAGAR LOGIN").performClick()
+        rule.onAllNodesWithText("APAGAR LOGIN")[0].performClick()
         rule.waitForIdle()
         assertEquals(listOf("DELETE /auth/me"), calls)
         assertEquals("tqzmkp", gone)
         assertEquals(listOf("roko"), Prefs.accounts.map { it.username })
+    }
+
+    @Test
+    fun createsAndSwitchesInnerUsersWithoutChangingLogin() {
+        Api.fake = { method, path ->
+            calls += "$method $path"
+            when {
+                method == "POST" && path == "/profiles" ->
+                    """{"profile":{"id":2,"name":"usuário 2","active":true,"actions":3,"attributes":0,"marks":0},
+                        "items":[{"id":1,"name":"principal","active":false,"actions":43,"marks":269},{"id":2,"name":"usuário 2","active":true,"actions":3,"marks":0}]}"""
+                path == "/profiles" ->
+                    """{"login":"roko","logs":546,"items":[{"id":1,"name":"principal","active":true,"actions":43,"attributes":29,"marks":269}]}"""
+                else -> "{}"
+            }
+        }
+        rule.setContent { StartScreen("roko", {}, {}) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("profiles").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("PRINCIPAL").assertExists()
+        rule.onNodeWithTag("new-profile").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("create-profile-confirm").performClick()
+        rule.waitForIdle()
+        assert(calls.any { it == "POST /profiles" })
+        rule.onNodeWithTag("profile-2").assertExists()
     }
 }

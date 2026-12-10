@@ -592,3 +592,20 @@ class JournalDoc(Base):
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     item_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+# a progression profile ("usuário") inside a login: holds unlocked actions,
+# attribute ranks, points, tokens, discoveries, equipment and engine state.
+# Logs, thoughts, agenda and journal_docs belong to the login (`users`) and
+# are shared across all profiles of that login.
+class UserProfile(Base):
+    __tablename__ = "user_profiles"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_user_profiles_user_name"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(48), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

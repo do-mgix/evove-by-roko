@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,64 +40,102 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.evove.app.Bus
 import com.evove.app.Evove
 import com.evove.app.api.Api
+import com.evove.app.api.InnerProfile
 import com.evove.app.api.SaveCode
 import com.evove.app.sound.Sfx
 import com.evove.app.ui.Big
 import com.evove.app.ui.DarkScreen
+import com.evove.app.ui.Empty
 import com.evove.app.ui.Field
 import com.evove.app.ui.Glyph
 import com.evove.app.ui.GlyphView
 import com.evove.app.ui.Glyphs
+import com.evove.app.ui.Grow
 import com.evove.app.ui.Icon
+import com.evove.app.ui.IconView
 import com.evove.app.ui.Ink
 import com.evove.app.ui.Key
 import com.evove.app.ui.KeyIcon
 import com.evove.app.ui.KeyText
 import com.evove.app.ui.Label
+import com.evove.app.ui.ListRow
 import com.evove.app.ui.LocalInk
 import com.evove.app.ui.Message
 import com.evove.app.ui.Mono
 import com.evove.app.ui.Small
+import com.evove.app.ui.Stats
+import com.evove.app.ui.Tag
+import com.evove.app.ui.Ticks
 import com.evove.app.ui.Type
 import com.evove.app.ui.caps
 import com.evove.app.ui.rem
 import com.evove.app.ui.remDp
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.floor
 
-// The first screen: who is using the app, and which mode to enter — the evove,
-// whose story is the tutorial; the sandbox, open once it is told, where every
-// action is free; the journey, a mode of its own once its module opens, whose
-// key blinks when someone waits in it. And the save: the whole evove as one
-// code, to copy somewhere safe, or to paste and mount.
+// The first screen: who is using the app, which mode to enter, the inner users
+// ("usuários") of this login — which swap only progression (actions, attribute
+// ranks, points, engine) while sharing the login's single set of logs & journal
+// — and the EVS1 save code. For a brand-new set of logs, switch/create another
+// login via the Accounts key.
 
 enum class Mode { EVOVE, SANDBOX, JOURNEY }
 
-private enum class StartPane { MODES, SAVE, LOAD }
+private sealed interface StartPane {
+    data object Modes : StartPane
+    data object Profiles : StartPane
+    data object NewProfile : StartPane
+    data class ProfileOpen(val item: InnerProfile) : StartPane
+    data object Save : StartPane
+    data object Load : StartPane
+}
+
+private const val PROFILE_ROW_DP = 50
 
 @Composable
 fun StartScreen(username: String, onMode: (Mode) -> Unit, onAccounts: () -> Unit) {
-    var pane by remember { mutableStateOf(StartPane.MODES) }
+    var pane by remember { mutableStateOf<StartPane>(StartPane.Modes) }
     var save by remember { mutableStateOf<SaveCode?>(null) }
+    var profiles by remember { mutableStateOf<List<InnerProfile>>(emptyList()) }
+    var loginLogs by remember { mutableIntStateOf(0) }
+    var newName by remember { mutableStateOf("") }
     var typed by remember { mutableStateOf("") }
+    var page by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = remember { context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager }
 
-    LaunchedEffect(Unit) { Sfx.powerOn(); Evove.refresh() }
+    suspend fun loadProfiles() {
+        runCatching { Api.profiles() }.onSuccess {
+            profiles = it.items
+            loginLogs = it.logs
+        }
+    }
+
+    LaunchedEffect(username) {
+        Sfx.powerOn()
+        Evove.refresh()
+        loadProfiles()
+    }
 
     fun open(p: StartPane) {
         Sfx.tap(4)
         message = emptyList()
+        page = 0
         pane = p
-        if (p == StartPane.SAVE) {
+        if (p == StartPane.Save) {
             save = null
             scope.launch {
                 try { save = Api.saveCode() } catch (e: Exception) { message = listOf("save", e.message ?: "erro") }
             }
+        } else if (p == StartPane.Profiles) {
+            scope.launch { loadProfiles() }
         }
     }
 
@@ -115,8 +154,10 @@ fun StartScreen(username: String, onMode: (Mode) -> Unit, onAccounts: () -> Unit
                 Evove.apply(Api.mountSave(typed))
                 typed = ""
                 Sfx.gains()
+                Bus.bumpUser()
+                loadProfiles()
                 message = listOf("save montado", "ranks, atributos e ações carregados")
-                pane = StartPane.MODES
+                pane = StartPane.Modes
             } catch (e: Exception) {
                 message = listOf("save", e.message ?: "não reconhecido")
             } finally {
@@ -125,28 +166,77 @@ fun StartScreen(username: String, onMode: (Mode) -> Unit, onAccounts: () -> Unit
         }
     }
 
-    BackHandler(enabled = pane != StartPane.MODES) { pane = StartPane.MODES; message = emptyList() }
+    fun runProfile(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { block() } catch (e: Exception) { message = listOf("usuário", e.message ?: "erro") } finally { busy = false }
+        }
+    }
+
+    fun back() {
+        message = emptyList()
+        pane = when (pane) {
+            StartPane.NewProfile, is StartPane.ProfileOpen -> StartPane.Profiles
+            else -> StartPane.Modes
+        }
+    }
+
+    BackHandler(enabled = pane != StartPane.Modes) { back() }
 
     val view = Evove.view
     val modes = view?.modes
+    val activeProfile = profiles.find { it.active }
+    val p = pane
     DarkScreen(
         Ink.act, display = 0.2f,
         displayContent = {
-            if (message.isNotEmpty()) Message(message)
-            else {
-                Big("evove", size = 2f)
-                Small(caps(username) + (view?.entity?.let { " · ${it.name}" } ?: if (view != null) " · sem entidade" else ""))
+            when {
+                message.isNotEmpty() -> Message(message)
+                p == StartPane.Profiles -> {
+                    Big("usuários")
+                    Small("${caps(username)} · $loginLogs logs compartilhados · só muda progresso")
+                }
+                p == StartPane.NewProfile -> {
+                    Big("novo usuário")
+                    Small("começa sem ações nem ranks · mantém seus logs")
+                }
+                p is StartPane.ProfileOpen -> {
+                    Big(p.item.name)
+                    Small("${p.item.actions} ações · ${p.item.marks} marcas · ${p.item.attributes} atributos")
+                }
+                else -> {
+                    Big("evove", size = 2f)
+                    Small(
+                        listOfNotNull(
+                            caps(username),
+                            activeProfile?.takeIf { profiles.size > 1 }?.let { caps(it.name) },
+                            view?.entity?.name ?: if (view != null) "sem entidade" else null,
+                        ).joinToString(" · "),
+                    )
+                }
             }
         },
         bar = {
-            Key({ Sfx.tap(5); onAccounts() }, Modifier.at(1).testTag("accounts")) { KeyIcon(Icon.USER) }
-            Key({ open(StartPane.SAVE) }, Modifier.at(2), on = pane == StartPane.SAVE) { KeyIcon(Icon.SCAN) }
-            Key({ open(StartPane.LOAD) }, Modifier.at(3), on = pane == StartPane.LOAD) { KeyIcon(Icon.DOWN) }
-            Key({ Sfx.tap(0); onMode(Mode.EVOVE) }, Modifier.at(6)) { KeyIcon(Icon.CIRCLE, 16.dp) }
+            if (p == StartPane.Modes || p == StartPane.Save || p == StartPane.Load) {
+                Key({ Sfx.tap(5); onAccounts() }, Modifier.at(1).testTag("accounts")) { KeyIcon(Icon.USER) }
+                Key({ open(StartPane.Profiles) }, Modifier.at(2).testTag("profiles")) { KeyIcon(Icon.DICE) }
+                Key({ open(StartPane.Save) }, Modifier.at(3), on = p == StartPane.Save) { KeyIcon(Icon.SCAN) }
+                Key({ open(StartPane.Load) }, Modifier.at(4), on = p == StartPane.Load) { KeyIcon(Icon.DOWN) }
+                Key({ Sfx.tap(0); onMode(Mode.EVOVE) }, Modifier.at(6)) { KeyIcon(Icon.CIRCLE, 16.dp) }
+            } else {
+                Key({ Sfx.tap(0); back() }, Modifier.at(1, 2)) { KeyIcon(Icon.LEFT) }
+                if (p == StartPane.Profiles) {
+                    Key({ Sfx.tap(6); newName = ""; message = emptyList(); pane = StartPane.NewProfile }, Modifier.at(5).testTag("new-profile")) { KeyIcon(Icon.PLUS) }
+                }
+                Key({ Sfx.tap(0); onMode(Mode.EVOVE) }, Modifier.at(6)) { KeyIcon(Icon.CIRCLE, 16.dp) }
+            }
         },
-    ) {
-        when (pane) {
-            StartPane.MODES -> {
+    ) { info ->
+        val ink = LocalInk.current
+        val h = Modifier.heightIn(min = 2.8.remDp)
+        when (p) {
+            StartPane.Modes -> {
                 val story = view?.story
                 ModeKey(
                     Glyphs.act, Ink.act, "evove",
@@ -170,7 +260,99 @@ fun StartScreen(username: String, onMode: (Mode) -> Unit, onAccounts: () -> Unit
                     enabled = modes?.journey == true, alert = modes?.journeyAlert == true, tag = "mode-journey",
                 ) { onMode(Mode.JOURNEY) }
             }
-            StartPane.SAVE -> {
+            StartPane.Profiles -> {
+                val perPage = maxOf(1, floor((info.height.value - 64) / (PROFILE_ROW_DP + 8)).toInt())
+                val pages = maxOf(1, ceil(profiles.size / perPage.toFloat()).toInt())
+                val at = page % pages
+                if (profiles.isEmpty()) Empty("carregando…")
+                for (prof in profiles.drop(at * perPage).take(perPage)) {
+                    ListRow({ Sfx.tap(6); pane = StartPane.ProfileOpen(prof) }, Modifier.testTag("profile-${prof.id}")) {
+                        IconView(if (prof.active) Icon.CHECK else Icon.USER, ink, 16.dp)
+                        Grow(prof.name, upper = true)
+                        Tag("${prof.actions}a · ${prof.marks}m")
+                        if (prof.active) Tag("em uso", Ink.gold)
+                    }
+                }
+                if (pages > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Ticks(pages, at, Modifier.weight(1f))
+                    Key({ Sfx.tap(2); page = (page + 1) % pages }, Modifier.weight(1f).then(h)) { KeyIcon(Icon.DOWN) }
+                }
+                Small("para um novo conjunto de logs, crie outro login em contas")
+            }
+            StartPane.NewProfile -> {
+                Label("novo usuário em ${caps(username)}")
+                Field(newName, { newName = it }, "nome (opcional)", maxLength = 48, keyboard = KeyboardOptions(imeAction = ImeAction.Done))
+                Small("muda apenas ações desbloqueadas, atributos, ranks e o evove. os logs do login continuam intactos.")
+                Key({
+                    runProfile {
+                        val r = Api.createProfile(newName.ifBlank { null })
+                        r.engine?.let { Evove.apply(it) }
+                        profiles = r.items
+                        Bus.bumpUser()
+                        Sfx.gains()
+                        pane = StartPane.Profiles
+                        message = listOf(r.profile?.name ?: "criado", "novo progresso · logs mantidos")
+                    }
+                }, Modifier.fillMaxWidth().then(h).testTag("create-profile-confirm"), enabled = !busy) {
+                    KeyIcon(Icon.CHECK); KeyText(if (busy) "…" else "criar e usar")
+                }
+            }
+            is StartPane.ProfileOpen -> {
+                val prof = p.item
+                Stats(listOf(
+                    "ações" to "${prof.actions}",
+                    "atributos" to "${prof.attributes}",
+                    "marcas" to "${prof.marks}",
+                    "pontos · tokens" to "${prof.points} pts · ${prof.tokens}t",
+                    "logs do login" to "$loginLogs (compartilhados)",
+                ))
+                if (!prof.active) {
+                    Key({
+                        runProfile {
+                            val r = Api.useProfile(prof.id)
+                            r.engine?.let { Evove.apply(it) }
+                            profiles = r.items
+                            Bus.bumpUser()
+                            Sfx.gains()
+                            pane = StartPane.Profiles
+                            message = listOf(prof.name, "em uso · logs mantidos")
+                        }
+                    }, Modifier.fillMaxWidth().then(h).testTag("use-profile"), enabled = !busy) {
+                        KeyIcon(Icon.CHECK); KeyText("usar este usuário")
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompositionLocalProvider(LocalInk provides Ink.danger) {
+                        Key({
+                            runProfile {
+                                val r = Api.resetProfile(prof.id)
+                                r.engine?.let { Evove.apply(it) }
+                                profiles = r.items
+                                Bus.bumpUser()
+                                Sfx.gains()
+                                pane = StartPane.Profiles
+                                message = listOf("reiniciado", "só progresso zerado · logs mantidos")
+                            }
+                        }, Modifier.weight(2f).then(h), enabled = !busy) {
+                            KeyIcon(Icon.SHUFFLE, 16.dp); KeyText("zerar progresso", Type.key.copy(fontSize = 0.66.rem))
+                        }
+                        if (profiles.size > 1) {
+                            Key({
+                                runProfile {
+                                    val r = Api.deleteProfile(prof.id)
+                                    r.engine?.let { Evove.apply(it) }
+                                    profiles = r.items
+                                    Bus.bumpUser()
+                                    Sfx.tap(0)
+                                    pane = StartPane.Profiles
+                                    message = listOf("apagado", "${prof.name} removido · logs mantidos")
+                                }
+                            }, Modifier.weight(1f).then(h), enabled = !busy) { KeyIcon(Icon.TRASH) }
+                        }
+                    }
+                }
+            }
+            StartPane.Save -> {
                 Label("save · o evove inteiro num código")
                 val s = save
                 BasicText(
@@ -181,7 +363,7 @@ fun StartScreen(username: String, onMode: (Mode) -> Unit, onAccounts: () -> Unit
                 if (s != null) Small("${s.actions} ações · ${s.attributes} atributos · sem patches, thoughts nem registros")
                 Key(::copy, Modifier.fillMaxWidth().heightIn(min = 2.8.remDp), enabled = s != null) { KeyIcon(Icon.LINK); KeyText("copiar") }
             }
-            StartPane.LOAD -> {
+            StartPane.Load -> {
                 Label("carregar save · substitui ranks, atributos e ações")
                 Field(typed, { typed = it }, "cole o código aqui", singleLine = false,
                     keyboard = KeyboardOptions(imeAction = ImeAction.Done))

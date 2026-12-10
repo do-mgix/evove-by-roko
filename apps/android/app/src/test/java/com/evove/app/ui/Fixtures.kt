@@ -102,6 +102,7 @@ object Fixtures {
     fun answer(method: String, path: String): String = when {
         path.startsWith("/engine") -> engine
         path.startsWith("/save") -> """{"code":"EVS1SWIZ455MJGTJ6UQAPDNG3E67","grouped":"EVS1 SWIZ 455M JGTJ 6UQA PDNG 3E67 N3ND AFGG L4S7 FNML TTYE Q2KD 7XWB A4HD","length":806,"actions":3,"attributes":13}"""
+        path.startsWith("/profiles") -> """{"login":"roko","logs":546,"items":[{"id":1,"name":"principal","active":true,"actions":43,"attributes":29,"marks":269,"points":15600,"tokens":4}]}"""
         path.startsWith("/dungeon/fight") -> fightSetup
         path.startsWith("/dungeon/items") -> """{"level":3,"attacks":["CORRIDA","LEITURA"],"bonuses":{"damage":14,"defense":3,"hp":17},"items":[
             {"id":"a1","name":"FERRAMENTA DE CORRIDA","slot":"arma","action":"CORRIDA","level":3,"value":9,"synergy":1.6,"count":2,"worn":true,"effective":14,"synergy_on":true},

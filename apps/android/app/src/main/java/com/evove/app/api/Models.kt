@@ -759,5 +759,31 @@ data class Nickname(val nickname: String)
 @Serializable
 data class EmailAnswer(val email: String? = null)
 
+/** A progression user ("usuário") inside a login: shares the login's logs & journal. */
+@Serializable
+data class InnerProfile(
+    val id: Int,
+    val name: String,
+    val active: Boolean = false,
+    val actions: Int = 0,
+    val attributes: Int = 0,
+    val marks: Int = 0,
+    val points: Int = 0,
+    val tokens: Int = 0,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class ProfileList(val login: String = "", val logs: Int = 0, val items: List<InnerProfile> = emptyList())
+
+@Serializable
+data class ProfileSwitched(
+    val ok: Boolean = true,
+    val profile: InnerProfile? = null,
+    val items: List<InnerProfile> = emptyList(),
+    val engine: EngineView? = null,
+)
+
 @Serializable
 data class Ok(val ok: Boolean = true)

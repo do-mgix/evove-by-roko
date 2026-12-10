@@ -165,8 +165,8 @@ fun AccountsScreen(
                 p is AccountPane.Manage -> { Big(p.account.username); Small(listOfNotNull(if (p.account.test) "teste" else null, if (p.account.username == current) "em uso" else null).joinToString(" · ").ifEmpty { "neste aparelho" }) }
                 p is AccountPane.Confirm -> { Big(if (p.delete) "apagar?" else "reiniciar?"); Small(p.account.username) }
                 else -> {
-                    Big(if (managing) "gerir" else "contas")
-                    Small(if (managing) "toque numa conta para reiniciar, apagar ou tirar do aparelho" else "${accounts.size} neste aparelho" + (current?.let { " · em uso: $it" } ?: ""))
+                    Big(if (managing) "gerir" else "logins")
+                    Small(if (managing) "toque num login para reiniciar progresso, apagar ou tirar do aparelho" else "${accounts.size} neste aparelho · cada login tem seus próprios logs")
                 }
             }
         },
@@ -211,22 +211,21 @@ fun AccountsScreen(
                 if (a.username != current) Key({ Sfx.tap(7); onUse(a) }, Modifier.fillMaxWidth().then(h)) { KeyIcon(Icon.CHECK); KeyText("usar") }
                 Key({ Sfx.tap(5); remove(a) }, Modifier.fillMaxWidth().then(h)) { KeyIcon(Icon.CROSS); KeyText("tirar do aparelho") }
                 CompositionLocalProvider(LocalInk provides Ink.danger) {
-                    Key({ Sfx.tap(0); message = emptyList(); pane = AccountPane.Confirm(a, delete = false) }, Modifier.fillMaxWidth().then(h)) { KeyIcon(Icon.SHUFFLE); KeyText("reiniciar tudo") }
-                    Key({ Sfx.tap(0); message = emptyList(); pane = AccountPane.Confirm(a, delete = true) }, Modifier.fillMaxWidth().then(h)) { KeyIcon(Icon.TRASH); KeyText("apagar para sempre") }
+                    Key({ Sfx.tap(0); message = emptyList(); pane = AccountPane.Confirm(a, delete = false) }, Modifier.fillMaxWidth().then(h)) { KeyIcon(Icon.SHUFFLE); KeyText("reiniciar progresso") }
+                    Key({ Sfx.tap(0); message = emptyList(); pane = AccountPane.Confirm(a, delete = true) }, Modifier.fillMaxWidth().then(h)) { KeyIcon(Icon.TRASH); KeyText("apagar login") }
                 }
             }
             is AccountPane.Confirm -> {
                 BasicText(
-                    caps(if (p.delete) "a conta e tudo o que ela tem somem, em todos os aparelhos. não volta."
-                    else "tudo o que a conta tem — ações, registros, atributos, pontos, descobertas, agenda, jornada, aliados e o evove — some, " +
-                        "e ela começa do primeiro passo, com o mesmo nome e a mesma senha. não volta."),
+                    caps(if (p.delete) "o login e todos os registros dele somem, em todos os aparelhos. não volta."
+                    else "ações, atributos, ranks, pontos, descobertas e o evove voltam do zero. seus logs, agenda e journal deste login continuam intactos."),
                     style = Type.row.copy(fontSize = 0.75.rem, color = Color.White.copy(alpha = 0.75f), lineHeight = 1.15.rem),
                 )
                 if (p.account.password == null) Field(password, { password = it }, "senha de ${p.account.username}", password = true,
                     keyboard = KeyboardOptions(imeAction = ImeAction.Done))
                 CompositionLocalProvider(LocalInk provides Ink.danger) {
                     Key({ confirm(p) }, Modifier.fillMaxWidth().then(h), enabled = !busy && (p.account.password != null || password.isNotEmpty())) {
-                        KeyIcon(if (p.delete) Icon.TRASH else Icon.SHUFFLE); KeyText(if (busy) "…" else if (p.delete) "apagar para sempre" else "reiniciar tudo")
+                        KeyIcon(if (p.delete) Icon.TRASH else Icon.SHUFFLE); KeyText(if (busy) "…" else if (p.delete) "apagar login" else "reiniciar progresso")
                     }
                 }
             }
